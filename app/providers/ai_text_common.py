@@ -1,0 +1,279 @@
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from app.models.episode import Episode, EpisodeIdea
+from app.models.project import ContentProject
+from app.models.show import Character
+
+
+def serialize_character(character: Character) -> dict[str, Any]:
+    return {
+        "character_id": character.character_id,
+        "name": character.name,
+        "social_role": character.social_role,
+        "archetype": character.archetype,
+        "flaws": character.flaws,
+        "strengths": character.strengths,
+        "insecurities": character.insecurities,
+        "speech_style": character.speech_style,
+        "voice_style": character.voice_style,
+        "recurring_conflict_triggers": character.recurring_conflict_triggers,
+    }
+
+
+def build_project_payload(project: ContentProject) -> dict[str, Any]:
+    return {
+        "name": project.name,
+        "feature": project.project_feature.value,
+        "recipe_family": project.recipe_family.value,
+        "content_mode": project.content_mode.value,
+        "brand_rules": project.brand_rules,
+        "platform_targets": [platform.value for platform in project.platform_targets],
+        "master_brief": project.recipe_profile.master_brief,
+        "tone_rules": project.recipe_profile.tone_rules,
+        "platform_goals": project.recipe_profile.platform_goals,
+        "canon_style_rules": project.canon_pack.style_rules,
+        "canon_negative_rules": project.canon_pack.negative_rules,
+        "coverage_rules": project.canon_pack.coverage_rules,
+    }
+
+
+def build_idea_text_prompt(project: ContentProject, idea: EpisodeIdea, context: dict[str, Any] | None = None) -> str:
+    prompt_payload = {
+        "task": "rewrite_seed_idea",
+        "project": build_project_payload(project),
+        "idea_seed": {
+            "title": idea.title,
+            "premise": idea.premise,
+            "hook": idea.hook,
+            "format_type": idea.format_type,
+            "conflict_type": idea.conflict_type.value,
+            "narrator_mode": idea.narrator_mode.value,
+            "tone_mode": idea.tone_mode.value,
+            "duration_band": idea.duration_band.value,
+            "hook_style": idea.hook_style.value,
+            "visual_pipeline": idea.visual_pipeline.value,
+            "character_ids": idea.character_ids,
+        },
+        "context": context or {},
+    }
+    return json.dumps(prompt_payload, ensure_ascii=True, indent=2)
+
+
+def build_episode_packet_prompt(
+    project: ContentProject,
+    idea: EpisodeIdea,
+    context: dict[str, Any],
+    *,
+    character_payload: list[dict[str, Any]],
+) -> str:
+    prompt_payload = {
+        "task": "generate_episode_packet",
+        "project": build_project_payload(project),
+        "idea": {
+            "title": idea.title,
+            "premise": idea.premise,
+            "hook": idea.hook,
+            "format_type": idea.format_type,
+            "conflict_type": idea.conflict_type.value,
+            "narrator_mode": idea.narrator_mode.value,
+            "tone_mode": idea.tone_mode.value,
+            "duration_band": idea.duration_band.value,
+            "hook_style": idea.hook_style.value,
+            "visual_pipeline": idea.visual_pipeline.value,
+            "character_ids": idea.character_ids,
+        },
+        "context": context,
+        "characters": character_payload,
+    }
+    return json.dumps(prompt_payload, ensure_ascii=True, indent=2)
+
+
+def build_publish_caption_prompt(episode: Episode, context: dict[str, Any] | None = None) -> str:
+    prompt_payload = {
+        "task": "generate_publish_caption",
+        "episode": {
+            "title": episode.title,
+            "premise": episode.premise,
+            "hook": episode.hook,
+            "cta": episode.cta,
+            "hashtags": episode.hashtags,
+            "content_mode": episode.content_mode.value,
+            "format_type": episode.format_type,
+            "tone_mode": episode.tone_mode.value,
+            "duration_band": episode.duration_band.value,
+            "script": episode.script,
+            "subtitle_lines": episode.subtitle_lines,
+        },
+        "context": context or {},
+    }
+    return json.dumps(prompt_payload, ensure_ascii=True, indent=2)
+
+
+def build_clip_candidate_selection_prompt(
+    project: ContentProject,
+    source: dict[str, Any],
+    candidates: list[dict[str, Any]],
+    context: dict[str, Any] | None = None,
+) -> str:
+    prompt_payload = {
+        "task": "select_viral_clip_candidates",
+        "project": build_project_payload(project),
+        "source": source,
+        "context": context or {},
+        "candidates": candidates,
+    }
+    return json.dumps(prompt_payload, ensure_ascii=True, indent=2)
+
+
+def strip_json_fences(text: str) -> str:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    return cleaned.strip()
+
+
+def parse_json_response(text: str) -> dict[str, Any]:
+    cleaned = strip_json_fences(text)
+    return json.loads(cleaned)
+
+
+def normalize_idea_payload(parsed: dict[str, Any], *, fallback: EpisodeIdea) -> dict[str, str]:
+    return {
+        "title": _clean_text(parsed.get("title")) or fallback.title,
+        "premise": _clean_text(parsed.get("premise")) or fallback.premise,
+        "hook": _clean_text(parsed.get("hook")) or fallback.hook,
+    }
+
+
+def normalize_episode_packet(
+    parsed: dict[str, Any],
+    *,
+    fallback_subtitles: list[str],
+    fallback_cta: str,
+    fallback_hashtags: list[str],
+) -> dict[str, Any]:
+    dialogue_lines: list[dict[str, str]] = []
+    for line in parsed.get("dialogue_lines", []):
+        if not isinstance(line, dict):
+            continue
+        normalized = {
+            "character_id": _clean_text(line.get("character_id")) or "narrator",
+            "speaker_name": _clean_text(line.get("speaker_name")) or "Narrator",
+            "text": _clean_text(line.get("text")),
+            "delivery_note": _clean_text(line.get("delivery_note")) or "clear",
+            "emotion": _clean_text(line.get("emotion")) or "focused",
+        }
+        if normalized["text"]:
+            dialogue_lines.append(normalized)
+
+    narrator_lines = _clean_string_list(parsed.get("narrator_lines"))
+    animation_notes = _clean_string_list(parsed.get("animation_notes"))
+    subtitle_lines = _clean_string_list(parsed.get("subtitle_lines")) or fallback_subtitles
+    cta = _clean_text(parsed.get("cta")) or fallback_cta
+    hashtags = normalize_hashtags(parsed.get("hashtags"), fallback_hashtags=fallback_hashtags)
+
+    if not dialogue_lines:
+        raise RuntimeError("AI text generation returned no dialogue lines.")
+
+    return {
+        "dialogue_lines": dialogue_lines,
+        "narrator_lines": narrator_lines,
+        "animation_notes": animation_notes,
+        "subtitle_lines": subtitle_lines,
+        "cta": cta,
+        "hashtags": hashtags,
+    }
+
+
+def normalize_publish_caption(parsed: dict[str, Any], *, fallback_caption: str) -> str:
+    return _clean_text(parsed.get("caption")) or fallback_caption
+
+
+def normalize_clip_candidate_selection(
+    parsed: dict[str, Any],
+    *,
+    available_candidates: dict[str, dict[str, Any]],
+    preferred_clip_count: int,
+) -> dict[str, Any]:
+    selections: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    allowed_subtitles = {"clean_subtitles", "hook_caption", "karaoke_subtitles"}
+
+    for item in parsed.get("selections", []):
+        if not isinstance(item, dict):
+            continue
+        candidate_id = _clean_text(item.get("candidate_id"))
+        if not candidate_id or candidate_id in seen_ids or candidate_id not in available_candidates:
+            continue
+        seen_ids.add(candidate_id)
+        fallback = available_candidates[candidate_id]
+        subtitle_strategy = _clean_text(item.get("recommended_subtitle_strategy"))
+        if subtitle_strategy not in allowed_subtitles:
+            subtitle_strategy = ""
+        selections.append(
+            {
+                "candidate_id": candidate_id,
+                "title": _clean_text(item.get("title")) or str(fallback.get("title") or ""),
+                "hook_reason": _clean_text(item.get("hook_reason")) or str(fallback.get("hook_reason") or ""),
+                "editorial_angle": _clean_text(item.get("editorial_angle")),
+                "caption_strategy": _clean_text(item.get("caption_strategy")),
+                "recommended_subtitle_strategy": subtitle_strategy or str(fallback.get("subtitle_strategy") or ""),
+                "score": _coerce_float(item.get("score"), fallback=float(fallback.get("score") or 0.0)),
+            }
+        )
+        if len(selections) >= preferred_clip_count:
+            break
+
+    analysis_notes = _clean_string_list(parsed.get("analysis_notes"))
+    return {
+        "selections": selections,
+        "analysis_notes": analysis_notes,
+    }
+
+
+def normalize_hashtags(raw: Any, *, fallback_hashtags: list[str]) -> list[str]:
+    if not isinstance(raw, list):
+        return fallback_hashtags
+    cleaned: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        value = item.strip().replace(" ", "")
+        if not value:
+            continue
+        if not value.startswith("#"):
+            value = f"#{value.lstrip('#')}"
+        if value not in cleaned:
+            cleaned.append(value)
+    return cleaned or fallback_hashtags
+
+
+def deterministic_publish_caption(episode: Episode, caption_override: str | None = None) -> str:
+    if caption_override:
+        return caption_override
+    hashtags = " ".join(episode.hashtags[:5])
+    return f"{episode.hook} {episode.cta} {hashtags}".strip()
+
+
+def _clean_string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [cleaned for item in value if isinstance(item, str) and (cleaned := _clean_text(item))]
+
+
+def _clean_text(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _coerce_float(value: Any, *, fallback: float) -> float:
+    try:
+        return round(float(value), 3)
+    except (TypeError, ValueError):
+        return round(float(fallback), 3)

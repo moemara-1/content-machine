@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Short-Form Content Engine</title>
+    <link rel="stylesheet" href="/ui/styles.css" />
+  </head>
+  <body>
+    <input id="geminiClientSecretInput" type="file" accept=".json,application/json" class="hidden" />
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="sidebar-main">
+          <div class="brand">
+            <p class="eyebrow">SHORT-FORM CONTENT ENGINE</p>
+            <h1>Short-Form Content Engine</h1>
+            <p class="lede">
+              Separate the real products, guide the next action clearly, and keep outputs plus publishing shared.
+            </p>
+          </div>
+
+          <div class="studio-switcher" aria-label="Primary workspaces">
+            <button id="openHomeView" class="studio-tab is-active" type="button">Home</button>
+            <button id="openGenerativeStudio" class="studio-tab" type="button">Generative Studio</button>
+            <button id="openRemixStudio" class="studio-tab" type="button">Clip Studio</button>
+          </div>
+
+          <div class="sidebar-block">
+            <div class="block-head">
+              <span>Utilities</span>
+            </div>
+            <div class="utility-links">
+              <button id="openOutputsView" class="ghost-button" type="button">Outputs</button>
+              <button id="openPublishView" class="ghost-button" type="button">Publish</button>
+              <button id="openSettingsView" class="ghost-button" type="button">Settings</button>
+            </div>
+          </div>
+
+          <div id="sidebarProjectBlock" class="sidebar-block sidebar-projects">
+            <div class="block-head">
+              <span id="projectListTitle">Shows</span>
+              <button id="refreshProjectsButton" class="ghost-button" type="button">Refresh</button>
+            </div>
+            <div id="projectList" class="project-list"></div>
+          </div>
+        </div>
+      </aside>
+
+      <main class="workspace">
+        <header class="workspace-header">
+          <div>
+            <p class="eyebrow" id="workspaceEyebrow">WEB-FIRST CONTROL SURFACE</p>
+            <h2 id="workspaceTitle">Generative Studio</h2>
+          </div>
+          <div class="header-actions">
+            <button id="geminiConnectionButton" class="ghost-button" type="button">Connect Gemini</button>
+            <button id="startNewProjectButton" class="ghost-button" type="button">New item</button>
+            <button id="reloadCurrentButton" class="ghost-button" type="button">Reload Selected</button>
+            <button id="deleteProjectButton" class="ghost-button danger-button hidden" type="button">Delete</button>
+            <a class="ghost-button" href="/docs" target="_blank" rel="noreferrer">API Docs</a>
+          </div>
+        </header>
+
+        <section id="studioIntroPanel" class="panel studio-panel">
+          <div class="panel-header">
+            <div>
+              <p class="eyebrow" id="studioEyebrow">START</p>
+              <h3 id="studioTitle">What do you want to make?</h3>
+            </div>
+            <p class="panel-note" id="studioNote">Pick the part of the app you want, then choose the specific workflow inside it.</p>
+          </div>
+          <div class="lane-grid">
+            <button id="chooserGenerativeCard" class="lane-card" type="button">
+              <span class="lane-kicker">Main area</span>
+              <strong>Generative Studio</strong>
+              <p>Make original videos from briefs, references, prompt review, preview, and final renders.</p>
+            </button>
+            <button id="chooserRemixStudioCard" class="lane-card" type="button">
+              <span class="lane-kicker">Main area</span>
+              <strong>Clip Studio</strong>
+              <p>Start from a long video or YouTube link, let the app find viral-ready moments, then approve and export the strongest shorts.</p>
+            </button>
+            <button id="chooserSeriesCard" class="lane-card" type="button">
+              <span class="lane-kicker">Generative Studio</span>
+              <strong>3D Series</strong>
+              <p>Create a show from a brief, generate episode ideas, review prompts, and render clips.</p>
+            </button>
+            <button id="chooserMemeCard" class="lane-card" type="button">
+              <span class="lane-kicker">Generative Studio</span>
+              <strong>Meme Studio</strong>
+              <p>Build meme labs, generate concept batches, choose drafts, and export final meme videos.</p>
+            </button>
+            <button id="chooserRemixCard" class="lane-card hidden" type="button">
+              <span class="lane-kicker">Clip Studio</span>
+              <strong>Clip Remix</strong>
+              <p>Single source-first remix workflow.</p>
+            </button>
+            <button id="chooserEditorialRemixCard" class="lane-card hidden" type="button">
+              <span class="lane-kicker">Clip Studio</span>
+              <strong>Clip Remix</strong>
+              <p>Legacy hidden card.</p>
+            </button>
+          </div>
+          <div class="studio-tags">
+            <button id="chooserOutputsLink" class="ghost-button" type="button">Outputs Library</button>
+            <button id="chooserPublishLink" class="ghost-button" type="button">Publish Queue</button>
+            <button id="chooserSettingsLink" class="ghost-button" type="button">Settings</button>
+          </div>
+        </section>
+
+        <section id="projectCreationPanel" class="panel spotlight">
+          <div class="panel-header">
+            <div>
+              <p class="eyebrow" id="briefEyebrow">WORKSPACE SETUP</p>
+              <h3 id="briefTitle">Create a new item</h3>
+            </div>
+            <p class="panel-note" id="briefNote">Choose a workflow from home, then create the item that belongs in that lane.</p>
+          </div>
+          <form id="briefForm" class="form-grid">
+            <input id="projectFeatureInput" name="project_feature" type="hidden" value="generative_studio" />
+            <label>
+              <span id="briefNameLabel">Show name</span>
+              <input name="name" type="text" placeholder="AI Wars, Meme Lab, Clip Vault" required />
+            </label>
+            <label id="recipeFieldWrapper">
+              <span id="recipeFieldLabel">Generative format</span>
+              <select id="recipeFamilySelect" name="recipe_family">
+                <option value="series_3d">3D series</option>
+                <option value="meme_video">Meme video</option>
+              </select>
+            </label>
+            <div id="clipRemixSetupFields" class="field-cluster full hidden">
+              <label>
+                Candidate style
+                <select name="clip_remix_analysis_mode">
+                  <option value="viral_intelligence">Viral intelligence (AI-ranked)</option>
+                  <option value="consecutive_parts">Consecutive vertical parts</option>
+                </select>
+              </label>
+              <label>
+                Framing mode
+                <select name="clip_remix_framing_mode">
+                  <option value="auto">Auto framing</option>
+                  <option value="center_crop">Center crop</option>
+                  <option value="speaker_focus">Speaker focus</option>
+                  <option value="face_focus">Face focus</option>
+                </select>
+              </label>
+              <label>
+                Caption preset
+                <select name="clip_remix_subtitle_preset">
+                  <option value="clean">Clean subtitles</option>
+                  <option value="hook">Hook captions</option>
+                  <option value="karaoke">Karaoke chunks</option>
+                </select>
+              </label>
+            </div>
+            <label class="full">
+              <span id="masterBriefLabel">Master brief</span>
+              <textarea
+                name="master_brief"
+                rows="6"
+                placeholder="Describe the kind of content you want, the tone, the target platform, the cast or source material, and how success should feel."
+                required
+              ></textarea>
+            </label>
+            <label class="full">
+              <span id="referenceUrlsLabel">Reference URLs</span>
+              <textarea
+                name="reference_urls"
+                rows="3"
+                placeholder="One URL per line. Use this for mood boards, references, or explicit YouTube links you want attached to the recipe."
+              ></textarea>
+            </label>
+            <div class="form-actions full">
+              <button id="createBriefSubmitButton" class="primary-button" type="submit">Create show</button>
+            </div>
+          </form>
+        </section>
+
+        <section id="directCutPanel" class="panel spotlight hidden">
+          <div class="panel-header">
+            <div>
+              <p class="eyebrow">CLIP STUDIO · CLIP REMIX</p>
+              <h3>Turn a long source into viral cuts or consecutive post-ready parts</h3>
+            </div>
+            <p class="panel-note">Choose AI-ranked viral moments when you want the best hooks, or choose consecutive parts when you want the whole long video split into vertical upload-ready sections.</p>
+          </div>
+          <form id="directCutForm" class="form-grid">
+            <label>
+              Session title
+              <input name="title" type="text" placeholder="Interview Hook Cut, Podcast Highlights, Clip Session" />
+            </label>
+            <label>
+              YouTube URL
+              <input name="youtube_url" type="url" placeholder="https://www.youtube.com/watch?v=..." />
+            </label>
+            <label class="full">
+              Source file
+              <input name="file" type="file" accept="video/*" />
+            </label>
+            <label>
+              Shorts / parts
+              <input name="preferred_clip_count" type="number" min="1" max="24" value="6" />
+            </label>
+            <label>
+              Clip mode
+              <select name="analysis_mode">
+                <option value="viral_intelligence">Viral intelligence (AI-ranked)</option>
+                <option value="consecutive_parts">Consecutive vertical parts</option>
+              </select>
+            </label>
+            <label>
+              Framing
+              <select name="framing_mode">
+                <option value="auto">Auto framing</option>
+                <option value="center_crop">Center crop</option>
+                <option value="speaker_focus">Speaker focus</option>
+                <option value="face_focus">Face focus</option>
+              </select>
+            </label>
+            <label>
+              Captions
+              <select name="subtitle_preset">
+                <option value="clean">Clean</option>
+                <option value="hook">Hook</option>
+                <option value="karaoke">Karaoke</option>
+              </select>
+            </label>
+            <label>
+              Min seconds
+              <input name="min_clip_seconds" type="number" min="4" max="60" step="1" value="10" />
+            </label>
+            <label>
+              Max seconds
+              <input name="max_clip_seconds" type="number" min="6" max="90" step="1" value="24" />
+            </label>
+            <label class="checkbox full">
+              <input name="rights_confirmed" type="checkbox" required />
+              I confirm we have rights or permission to transform this source.
+            </label>
+            <div class="form-actions full">
+              <button class="primary-button" type="submit">Analyze source</button>
+            </div>
+          </form>
+        </section>
+
+        <section id="outputsLibraryPanel" class="panel wide hidden">
+          <div class="panel-header">
+            <div>
+              <p class="eyebrow">OUTPUTS LIBRARY</p>
+              <h3>Finished clips across every pipeline</h3>
+            </div>
+            <span id="globalOutputCount" class="pill muted">0</span>
+          </div>
+          <div id="globalOutputs" class="media-grid empty-state">No finished clips yet.</div>
+        </section>
+
+        <section id="globalPublishPanel" class="panel wide hidden">
+          <div class="panel-header">
+            <div>
+              <p class="eyebrow">PUBLISH QUEUE</p>
+              <h3>Manual-first publishing across the whole engine</h3>
+            </div>
+            <span id="globalPublishCount" class="pill muted">0</span>
+          </div>
+          <div id="globalPublishQueue" class="stack-list empty-state">No queued publish jobs yet.</div>
+        </section>
+
+        <section id="settingsPanel" class="panel wide hidden">
+          <div class="panel-header">
+            <div>
+              <p class="eyebrow">SETTINGS</p>
+              <h3>Workspace-level controls</h3>
+            </div>
+            <p class="panel-note">Keep debug clutter out of the normal operator flow, then connect the AI text engine you want driving ideas, captions, scripts, and publish copy.</p>
+          </div>
+          <div class="summary-stack">
+            <div class="data-card">
+              <strong>Gemini AI text (preferred)</strong>
+              <p id="settingsGeminiStatus">Checking Gemini OAuth status…</p>
+              <div class="form-actions">
+                <button id="settingsGeminiButton" class="secondary-button" type="button">Connect Gemini</button>
+              </div>
+            </div>
+            <div class="data-card">
+              <strong>OpenAI fallback</strong>
+              <p id="settingsOpenAiStatus">Checking connection status…</p>
+              <div class="form-actions">
+                <button id="settingsOpenAiButton" class="secondary-button" type="button">Connect OpenAI</button>
+              </div>
+            </div>
+            <label class="checkbox">
+              <input id="developerModeToggle" type="checkbox" />
+              Show smoke, sample, and developer-only items
+            </label>
+          </div>
+        </section>
+
+        <nav id="workspaceTabs" class="workspace-tabs hidden" aria-label="Project workspace sections">
+          <button id="openOverviewSection" class="workspace-tab is-active" type="button">Overview</button>
+          <button id="openInputsSection" class="workspace-tab" type="button">Inputs</button>
+          <button id="openBuildSection" class="workspace-tab" type="button">Build</button>
+          <button id="openPublishSection" class="workspace-tab" type="button">Publish</button>
+        </nav>
+
+        <section id="dashboardGrid" class="dashboard-grid hidden">
+          <section class="panel overview-panel" data-workspace-section="overview">
+            <div class="panel-header">
+            <div>
+              <p class="eyebrow" id="overviewEyebrow">SELECTED ITEM</p>
+              <h3 id="overviewTitle">Workspace summary</h3>
+            </div>
+              <div class="badge-row">
+                <span id="selectedProjectFeatureBadge" class="pill muted">No feature selected</span>
+                <span id="selectedProjectRecipeBadge" class="pill muted">No recipe selected</span>
+              </div>
+            </div>
+            <div id="projectSummary" class="summary-stack empty-state">
+              Select an item to inspect its brief, uploads, builds, outputs, and queue state.
+            </div>
+            <form id="refineBriefForm" class="stacked-form">
+              <label>
+                <span id="refineBriefLabel">Refine brief</span>
+                <textarea
+                  name="master_brief"
+                  rows="5"
+                  placeholder="Update the master brief after adding assets or clarifying the direction."
+                ></textarea>
+              </label>
+              <label>
+                Reference URLs
+                <textarea name="reference_urls" rows="2" placeholder="One URL per line"></textarea>
+              </label>
+              <label>
+                Internal note
+                <input name="note" type="text" placeholder="What changed?" />
+              </label>
+              <label class="checkbox">
+                <input name="regenerate_ideas" type="checkbox" />
+                Regenerate initial ideas after refining
+              </label>
+              <div class="form-actions">
+                <button id="refineBriefSubmitButton" class="secondary-button" type="submit">Update brief</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel wide overview-panel" data-workspace-section="overview">
+            <div class="panel-header">
+              <div>
+                <p class="eyebrow" id="projectOutputsEyebrow">OUTPUTS</p>
+                <h3 id="projectOutputsTitle">Finished clips from this workspace item</h3>
+              </div>
+              <span id="projectOutputCount" class="pill muted">0</span>
+            </div>
+            <div id="projectOutputs" class="media-grid empty-state">
+              No videos yet. Generate or remix a clip and it will appear here.
+            </div>
+          </section>
+
+          <section class="panel" data-workspace-section="inputs">
+            <div class="panel-header">
+              <div>
+                <p class="eyebrow" id="inputsEyebrow">INPUTS</p>
+                <h3 id="inputsTitle">Assets and source material</h3>
+              </div>
+              <p class="panel-note" id="inputsNote">Upload the files and references this workspace item needs before you build.</p>
+            </div>
+
+            <form id="uploadAssetForm" class="stacked-form">
+              <label>
+                Label
+                <input name="label" type="text" placeholder="Character board, Source interview, Meme template" />
+              </label>
+              <label>
+                File
+                <input name="file" type="file" required />
+              </label>
+              <div class="form-actions">
+                <button class="secondary-button" type="submit">Upload asset</button>
+              </div>
+            </form>
+
+            <form id="createSourceForm" class="stacked-form">
+              <label>
+                Source title
+                <input name="title" type="text" placeholder="Podcast clip, stream VOD, reaction source" />
+              </label>
+              <label>
+                Existing uploaded asset
+                <select name="asset_id">
+                  <option value="">Choose an uploaded asset</option>
+                </select>
+              </label>
+              <label>
+                Or YouTube URL
+                <input name="youtube_url" type="url" placeholder="https://www.youtube.com/watch?v=..." />
+              </label>
+              <label class="checkbox">
+                <input name="rights_confirmed" type="checkbox" required />
+                I confirm we have rights or permission to transform this source.
+              </label>
+              <div class="form-actions">
+                <button class="secondary-button" type="submit">Add source</button>
+              </div>
+            </form>
+
+            <div class="subpanel">
+              <div class="block-head">
+                <span>Uploaded assets</span>
+                <span id="assetCount" class="pill muted">0</span>
+              </div>
+              <div id="assetList" class="stack-list empty-state">No uploaded assets yet.</div>
+            </div>
+
+            <div id="sourceLibrarySection" class="subpanel">
+              <div class="block-head">
+                <span>Ingest sources</span>
+                <span id="sourceCount" class="pill muted">0</span>
+              </div>
+              <div id="sourceList" class="stack-list empty-state">No sources attached yet.</div>
+            </div>
+          </section>
+
+          <section class="panel" id="generativePanel" data-workspace-section="build" data-feature-scope="generative_studio">
+            <div class="panel-header">
+              <div>
+                <p class="eyebrow" id="generativeEyebrow">IDEAS AND EPISODES</p>
+                <h3 id="generativeTitle">Generative drafting lane</h3>
+              </div>
+              <p class="panel-note" id="generativeNote">Use this for 3D series and meme work.</p>
+            </div>
+
+            <form id="generateIdeasForm" class="inline-form">
+              <label>
+                Idea count
+                <input name="count" type="number" min="1" max="10" value="4" />
+              </label>
+              <button class="secondary-button" type="submit">Generate ideas</button>
+            </form>
+
+            <div class="subpanel">
+              <div class="block-head">
+                <span id="ideaSectionLabel">Ideas</span>
+                <span id="ideaCount" class="pill muted">0</span>
+              </div>
+              <div id="ideaList" class="stack-list empty-state">No ideas yet.</div>
+            </div>
+
+            <form id="createEpisodeForm" class="inline-form">
+              <label>
+                <span id="createEpisodeLabel">Selected idea</span>
+                <select name="idea_id">
+                  <option value="">Pick an idea</option>
+                </select>
+              </label>
+              <label>
+                Visual mode
+                <select name="visual_mode">
+                  <option value="">Default</option>
+                  <option value="cheap">Cheap</option>
+                  <option value="balanced">Balanced</option>
+                  <option value="premium">Premium</option>
+                </select>
+              </label>
+              <button id="createEpisodeButton" class="secondary-button" type="submit">Create episode</button>
+            </form>
+
+            <div class="subpanel">
+              <div class="block-head">
+                <span id="episodeSectionLabel">Episodes</span>
+                <span id="episodeCount" class="pill muted">0</span>
+              </div>
+              <div id="episodeList" class="stack-list empty-state">No episodes yet.</div>
+            </div>
+          </section>
+
+          <section class="panel" id="remixPanel" data-workspace-section="build" data-feature-scope="clip_remix_studio">
+            <div class="panel-header">
+              <div>
+                <p class="eyebrow" id="remixEyebrow">CLIP REMIX</p>
+                <h3 id="remixTitle">Analyze source, approve shorts, render vertical exports</h3>
+              </div>
+              <p class="panel-note" id="remixNote">Use AI-ranked viral shorts for highlight moments, or build consecutive parts across the full source for upload-ready TikTok sequences.</p>
+            </div>
+
+            <form id="analyzeClipJobForm" class="inline-form">
+              <label>
+                Source
+                <select name="source_id">
+                  <option value="">Choose a source</option>
+                </select>
+              </label>
+              <label>
+                Shorts / parts
+                <input name="preferred_clip_count" type="number" min="1" max="24" value="6" />
+              </label>
+              <label>
+                Clip mode
+                <select name="analysis_mode">
+                  <option value="viral_intelligence">Viral intelligence (AI-ranked)</option>
+                  <option value="consecutive_parts">Consecutive vertical parts</option>
+                </select>
+              </label>
+              <label>
+                Framing
+                <select name="framing_mode">
+                  <option value="auto">Auto</option>
+                  <option value="center_crop">Center crop</option>
+                  <option value="speaker_focus">Speaker focus</option>
+                  <option value="face_focus">Face focus</option>
+                </select>
+              </label>
+              <label>
+                Captions
+                <select name="subtitle_preset">
+                  <option value="clean">Clean</option>
+                  <option value="hook">Hook</option>
+                  <option value="karaoke">Karaoke</option>
+                </select>
+              </label>
+              <label>
+                Min seconds
+                <input name="min_clip_seconds" type="number" min="4" max="60" step="1" value="10" />
+              </label>
+              <label>
+                Max seconds
+                <input name="max_clip_seconds" type="number" min="6" max="90" step="1" value="24" />
+              </label>
+              <button class="secondary-button" type="submit">Analyze source</button>
+            </form>
+
+            <div class="subpanel">
+              <div class="block-head">
+                <span>Clip jobs</span>
+                <span id="clipJobCount" class="pill muted">0</span>
+              </div>
+              <div id="clipJobList" class="stack-list empty-state">No clip analysis jobs yet.</div>
+            </div>
+
+            <div id="clipJobDetails" class="subpanel empty-state">
+              Select a clip job to approve candidates and render exports.
+            </div>
+          </section>
+
+          <section class="panel wide" id="renderPanel" data-workspace-section="build" data-feature-scope="generative_studio">
+            <div class="panel-header">
+              <div>
+                <p class="eyebrow" id="renderEyebrow">PROMPT PACKET AND RENDER</p>
+                <h3 id="renderTitle">Review prompts before spend</h3>
+              </div>
+              <p class="panel-note" id="renderNote">The prompt packet is the decision point before real generation spend starts.</p>
+            </div>
+
+            <form id="renderEpisodeForm" class="inline-form">
+              <label>
+                Episode
+                <select name="episode_id">
+                  <option value="">Choose an episode</option>
+                </select>
+              </label>
+              <button class="primary-button" type="submit">Start render review</button>
+              <button id="approvePlanButton" class="ghost-button hidden" type="button">Start preview</button>
+              <button id="retryBlockedRenderButton" class="ghost-button hidden" type="button">Retry blocked shots</button>
+              <button id="refreshRenderButton" class="ghost-button hidden" type="button">Check progress</button>
+              <button id="approvePreviewButton" class="ghost-button hidden" type="button">Render final clip</button>
+            </form>
+
+            <div id="renderSummary" class="summary-stack empty-state">
+              No render job loaded yet. Create an episode, then prepare its render plan here.
+            </div>
+
+            <div id="promptPacket" class="packet-grid"></div>
+          </section>
+
+          <section class="panel wide" id="publishPanel" data-workspace-section="publish">
+            <div class="panel-header">
+              <div>
+                <p class="eyebrow">PUBLISH QUEUE</p>
+                <h3>TikTok publishing</h3>
+              </div>
+              <p class="panel-note">Check uploader readiness, log into a TikTok account alias, then publish with the uploader controls you want.</p>
+            </div>
+
+            <div id="tiktokUploaderStatus" class="summary-stack empty-state">
+              Loading TikTok uploader status…
+            </div>
+
+            <div class="inline-actions">
+              <button id="startTikTokLoginButton" class="ghost-button" type="button">Start TikTok login</button>
+              <button id="refreshTikTokUploaderButton" class="ghost-button" type="button">Check uploader status</button>
+            </div>
+
+            <form id="publishEpisodeForm" class="stacked-form">
+              <div class="form-grid">
+                <label>
+                  Finished clip
+                  <select name="output_id">
+                    <option value="">Choose a finished clip</option>
+                  </select>
+                </label>
+                <label>
+                  TikTok account alias
+                  <select name="tiktok_account_alias">
+                    <option value="">Use configured account</option>
+                  </select>
+                </label>
+                <label>
+                  New login alias
+                  <input name="tiktok_account_alias_custom" type="text" placeholder="Optional new alias" />
+                </label>
+                <label>
+                  Schedule for later
+                  <input name="schedule_at_local" type="datetime-local" />
+                </label>
+                <label>
+                  Visibility
+                  <select name="tiktok_visibility">
+                    <option value="public">Public</option>
+                    <option value="private">Private</option>
+                  </select>
+                </label>
+              </div>
+
+              <label class="full">
+                Caption / post text override
+                <textarea name="caption_override" placeholder="Optional override for the TikTok caption/title."></textarea>
+              </label>
+
+              <details>
+                <summary>Advanced TikTok uploader options</summary>
+                <div class="field-cluster">
+                  <label class="checkbox"><input name="tiktok_allow_comment" type="checkbox" checked /><span>Allow comments</span></label>
+                  <label class="checkbox"><input name="tiktok_allow_duet" type="checkbox" /><span>Allow duet</span></label>
+                  <label class="checkbox"><input name="tiktok_allow_stitch" type="checkbox" /><span>Allow stitch</span></label>
+                  <label class="checkbox"><input name="tiktok_brand_organic" type="checkbox" /><span>Brand organic</span></label>
+                  <label class="checkbox"><input name="tiktok_branded_content" type="checkbox" /><span>Branded content</span></label>
+                  <label class="checkbox"><input name="tiktok_ai_label" type="checkbox" /><span>AI-generated label</span></label>
+                </div>
+                <div class="form-grid">
+                  <label class="full">
+                    Proxy URL
+                    <input name="tiktok_proxy" type="text" placeholder="Optional proxy, e.g. http://user:pass@host:port" />
+                  </label>
+                </div>
+              </details>
+
+              <div class="inline-actions">
+                <button class="primary-button" type="submit">Queue TikTok publish</button>
+              </div>
+            </form>
+
+            <div id="publishQueue" class="stack-list empty-state">
+              No publish jobs yet. Render a clip, log into the uploader, then queue it here for TikTok upload.
+            </div>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+    <script src="/ui/app.js" defer></script>
+  </body>
+</html>
