@@ -6,9 +6,11 @@ from app.continuity.service import ContinuityService
 from app.models.common import ContentMode, ConflictType, DurationBand, HookStyle, NarratorMode, ToneMode
 from app.models.episode import EpisodeIdea
 from app.models.project import (
+    AutoAIShortsConfig,
     ClipRemixConfig,
     CommentaryConfig,
     ContentProject,
+    CustomShortsConfig,
     ExplainerConfig,
     FictionalSeriesConfig,
     HostPersonaConfig,
@@ -323,6 +325,152 @@ class HostPersonaGenerator(BaseContentGenerator):
         return "Do you agree or is this completely off?"
 
 
+class CustomShortsGenerator(BaseContentGenerator):
+    def default_narrator_modes(self) -> list[NarratorMode]:
+        return [NarratorMode.DIALOGUE_ONLY, NarratorMode.NARRATOR_LED]
+
+    def default_format_types(self, project: ContentProject) -> list[str]:
+        config = project.config
+        assert isinstance(config, CustomShortsConfig)
+        return config.format_preferences or ["story_led", "direct_take", "visual_hook", "creator_experiment"]
+
+    def build_title(self, project: ContentProject, index: int, format_type: str, conflict_type: ConflictType, character_ids: list[str]) -> str:
+        creative_direction = project.recipe_profile.master_brief or getattr(project.config, "creative_direction", project.name)
+        theme = self._brief_theme(creative_direction, fallback=project.name)
+        return f"{theme}: {format_type.replace('_', ' ').title()} Hook {index + 1}"
+
+    def build_premise(self, project: ContentProject, format_type: str, conflict_type: ConflictType, character_ids: list[str]) -> str:
+        config = project.config
+        assert isinstance(config, CustomShortsConfig)
+        return (
+            f"A fully custom short-form concept built from the brief, using a {format_type.replace('_', ' ')} wrapper "
+            f"and {config.narration_style} delivery."
+        )
+
+    def build_hook(self, project: ContentProject, hook_style: HookStyle, format_type: str, conflict_type: ConflictType, character_ids: list[str]) -> str:
+        return f"{HOOK_OPENERS[hook_style]} the brief turns into a custom {format_type.replace('_', ' ')} idea that still lands in the first second."
+
+    def build_cta(self, project: ContentProject, idea: EpisodeIdea) -> str:
+        return "Which version of this concept should get built next?"
+
+    def _brief_theme(self, brief: str, *, fallback: str) -> str:
+        tokens = [token for token in brief.replace("\n", " ").split(" ") if token.strip()]
+        theme = " ".join(tokens[:5]).strip(" .,-")
+        return theme or fallback
+
+
+class AutoAIShortsGenerator(BaseContentGenerator):
+    def default_narrator_modes(self) -> list[NarratorMode]:
+        return [NarratorMode.NARRATOR_LED, NarratorMode.DIALOGUE_ONLY]
+
+    def default_format_types(self, project: ContentProject) -> list[str]:
+        return ["trend_breakdown", "creator_take", "comment_war", "why_it_popped"]
+
+    def generate_ideas(
+        self,
+        project: ContentProject,
+        *,
+        count: int,
+        format_types: list[str] | None,
+        narrator_modes: list[str] | None,
+        tone_modes: list[str] | None,
+        duration_bands: list[str] | None,
+        hook_styles: list[str] | None,
+    ) -> list[EpisodeIdea]:
+        research = project.recipe_profile.model_defaults.get("trend_research")
+        if not isinstance(research, dict):
+            return super().generate_ideas(
+                project,
+                count=count,
+                format_types=format_types,
+                narrator_modes=narrator_modes,
+                tone_modes=tone_modes,
+                duration_bands=duration_bands,
+                hook_styles=hook_styles,
+            )
+
+        signals = research.get("signals")
+        if not isinstance(signals, list) or not signals:
+            return super().generate_ideas(
+                project,
+                count=count,
+                format_types=format_types,
+                narrator_modes=narrator_modes,
+                tone_modes=tone_modes,
+                duration_bands=duration_bands,
+                hook_styles=hook_styles,
+            )
+
+        narrator_cycle = cycle([NarratorMode(value) for value in narrator_modes] if narrator_modes else self.default_narrator_modes())
+        tone_cycle = cycle([ToneMode(value) for value in tone_modes] if tone_modes else self.default_tone_modes())
+        duration_cycle = cycle([DurationBand(value) for value in duration_bands] if duration_bands else list(DurationBand))
+        hook_cycle = cycle([HookStyle(value) for value in hook_styles] if hook_styles else list(HookStyle))
+        conflict_cycle = cycle(self.default_conflict_types())
+        format_cycle = cycle(format_types if format_types else self.default_format_types(project))
+
+        ideas: list[EpisodeIdea] = []
+        signal_cycle = cycle(signals)
+        for index in range(count):
+            signal = next(signal_cycle)
+            if not isinstance(signal, dict):
+                continue
+            title = str(signal.get("title") or "").strip() or f"Trend Signal {index + 1}"
+            source_name = str(signal.get("source") or "web").strip() or "web"
+            query = str(signal.get("query") or project.name).strip() or project.name
+            narrator_mode = next(narrator_cycle)
+            tone_mode = next(tone_cycle)
+            duration_band = next(duration_cycle)
+            hook_style = next(hook_cycle)
+            conflict_type = next(conflict_cycle)
+            format_type = next(format_cycle)
+            ideas.append(
+                EpisodeIdea(
+                    project_id=project.project_id,
+                    content_mode=project.content_mode,
+                    title=f"Why {title} Is Pulling People In",
+                    premise=(
+                        f"Turn the {source_name} signal about '{title}' into a short-form {format_type.replace('_', ' ')} "
+                        f"that makes the trend understandable and comment-worthy fast."
+                    ),
+                    hook=f"{HOOK_OPENERS[hook_style]} the audience realizes '{title}' matters because the human angle is easier to feel than the headline.",
+                    format_wrapper_id=None,
+                    format_type=format_type,
+                    character_ids=[],
+                    conflict_type=conflict_type,
+                    narrator_mode=narrator_mode,
+                    tone_mode=tone_mode,
+                    duration_band=duration_band,
+                    hook_style=hook_style,
+                    visual_pipeline=project.default_visual_pipeline.pipeline_type,
+                    cliffhanger_intensity=6 + (index % 4),
+                    originality_notes=[],
+                    experiment_tags=[
+                        f"mode:{project.content_mode.value}",
+                        f"trend_source:{source_name}",
+                        f"trend_query:{query}",
+                        f"format:{format_type}",
+                    ],
+                    analytics_tags=[
+                        f"project:{project.project_id}",
+                        f"trend_source:{source_name}",
+                        f"trend_query:{query}",
+                    ],
+                )
+            )
+        return ideas or super().generate_ideas(
+            project,
+            count=count,
+            format_types=format_types,
+            narrator_modes=narrator_modes,
+            tone_modes=tone_modes,
+            duration_bands=duration_bands,
+            hook_styles=hook_styles,
+        )
+
+    def build_cta(self, project: ContentProject, idea: EpisodeIdea) -> str:
+        return "Which of these trend angles would you actually watch a follow-up on?"
+
+
 class ClipRemixReactionGenerator(BaseContentGenerator):
     def default_narrator_modes(self) -> list[NarratorMode]:
         return [NarratorMode.NARRATOR_LED, NarratorMode.DIALOGUE_ONLY]
@@ -348,5 +496,7 @@ GENERATOR_BY_MODE = {
     ContentMode.EXPLAINER_STORYTELLING: ExplainerStorytellingGenerator,
     ContentMode.MEME_SKETCH: MemeSketchGenerator,
     ContentMode.HOST_PERSONA_UGC: HostPersonaGenerator,
+    ContentMode.CUSTOM_SHORTS: CustomShortsGenerator,
+    ContentMode.AUTO_AI_SHORTS: AutoAIShortsGenerator,
     ContentMode.CLIP_REMIX_REACTION: ClipRemixReactionGenerator,
 }

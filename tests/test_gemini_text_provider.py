@@ -82,14 +82,19 @@ def test_gemini_text_provider_normalizes_episode_packet(monkeypatch) -> None:
     assert payload["subtitle_lines"] == ["The room started lying to itself."]
 
 
-def test_gemini_connection_status_reports_saved_client_secret_without_token(tmp_path: Path) -> None:
+def test_gemini_connection_status_reports_saved_client_secret_without_token(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
     client_secret = tmp_path / "gemini_client_secret.json"
     client_secret.write_text("{}", encoding="utf-8")
     profile = GeminiTextProfile(
         client_secret_path=client_secret,
         token_path=tmp_path / "gemini_token.json",
+        gcloud_config_dir=tmp_path / "gcloud",
         model="gemini-2.5-flash",
     )
+    monkeypatch.setattr("app.providers.gemini_text.shutil.which", lambda _name: None)
 
     status = gemini_connection_status(profile)
 

@@ -15,10 +15,12 @@ from app.providers.ai_text_common import (
     build_episode_packet_prompt,
     build_idea_text_prompt,
     build_publish_caption_prompt,
+    build_remix_caption_prompt,
     normalize_clip_candidate_selection,
     normalize_episode_packet,
     normalize_idea_payload,
     normalize_publish_caption,
+    normalize_remix_caption,
     serialize_character,
 )
 from app.providers.base import ScriptGenerationProvider
@@ -104,6 +106,25 @@ class OpenAIScriptProvider(ScriptGenerationProvider):
         )
         fallback_caption = super().generate_publish_caption(episode, context)
         return normalize_publish_caption(parsed, fallback_caption=fallback_caption)
+
+    def generate_remix_caption(
+        self,
+        project: ContentProject | None,
+        source: Any,
+        candidate: Any,
+        context: dict[str, Any] | None = None,
+    ) -> str:
+        context = context or {}
+        if caption_override := context.get("caption_override"):
+            return str(caption_override)
+        parsed = self._generate_structured_payload(
+            instructions=self._build_remix_caption_instructions(),
+            prompt=build_remix_caption_prompt(project, source, candidate, context),
+            schema_name="remix_caption_packet",
+            schema=self._publish_caption_schema(),
+        )
+        fallback_caption = super().generate_remix_caption(project, source, candidate, context)
+        return normalize_remix_caption(parsed, fallback_caption=fallback_caption)
 
     def select_viral_clip_candidates(
         self,
@@ -194,6 +215,15 @@ class OpenAIScriptProvider(ScriptGenerationProvider):
             "You write short-form social video publish captions. "
             "Return only structured JSON that matches the schema. "
             "Write a concise platform-native caption that feels like a creator wrote it, preserves the episode hook, and includes a clear comment-driving angle."
+        )
+
+    def _build_remix_caption_instructions(self) -> str:
+        return (
+            "You write short-form social captions for remixed long-form video clips. "
+            "Return only structured JSON that matches the schema. "
+            "If the clip is a consecutive story part, explicitly preserve the part numbering and make it feel like a sequence upload. "
+            "If the clip is an AI-ranked viral moment, do not mention part numbers unless the prompt explicitly says to. "
+            "Write concise creator-native copy that sounds intentional, avoids transcript garbage, and is ready to publish."
         )
 
     def _build_clip_selection_instructions(self) -> str:

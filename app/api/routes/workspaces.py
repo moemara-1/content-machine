@@ -40,6 +40,17 @@ def _clip_remix_mode(project: ContentProject) -> str:
     return ""
 
 
+def _output_origin_type(project: ContentProject) -> str:
+    mapping = {
+        RecipeFamily.SERIES_3D: "show",
+        RecipeFamily.MEME_VIDEO: "meme_lab",
+        RecipeFamily.CUSTOM_MODE: "custom_mode",
+        RecipeFamily.AUTO_AI_MODE: "auto_ai_mode",
+        RecipeFamily.CLIP_REMIX: _clip_remix_mode(project) or "clip_remix",
+    }
+    return mapping.get(project.recipe_family, "workspace_item")
+
+
 def _project_output_rows(project: ContentProject) -> list[dict[str, object]]:
     outputs: list[dict[str, object]] = []
     episodes = {episode.episode_id: episode for episode in deps.episode_repository().list() if episode.project_id == project.project_id}
@@ -56,7 +67,7 @@ def _project_output_rows(project: ContentProject) -> list[dict[str, object]]:
                 "project_name": project.name,
                 "project_feature": project.project_feature,
                 "recipe_family": project.recipe_family,
-                "origin_type": "show" if project.recipe_family == RecipeFamily.SERIES_3D else "meme_lab",
+                "origin_type": _output_origin_type(project),
                 "title": episode.title if episode else "Rendered clip",
                 "subtitle": project.name,
                 "path": render_job.output_video_path,
@@ -85,9 +96,9 @@ def _project_output_rows(project: ContentProject) -> list[dict[str, object]]:
                         "project_name": project.name,
                         "project_feature": project.project_feature,
                         "recipe_family": project.recipe_family,
-                        "origin_type": _clip_remix_mode(project),
+                        "origin_type": _output_origin_type(project),
                         "title": str(item.get("title") or f"Export {index}"),
-                        "subtitle": str(item.get("source_title") or project.name),
+                        "subtitle": str(item.get("caption_preview") or item.get("source_title") or project.name),
                         "path": output_path,
                         "created_at": clip_job.updated_at,
                         "cost_usd": 0.0,
@@ -106,7 +117,7 @@ def _project_output_rows(project: ContentProject) -> list[dict[str, object]]:
                     "project_name": project.name,
                     "project_feature": project.project_feature,
                     "recipe_family": project.recipe_family,
-                    "origin_type": _clip_remix_mode(project),
+                    "origin_type": _output_origin_type(project),
                     "title": f"Export {index + 1}",
                     "subtitle": project.name,
                     "path": output_path,
@@ -170,6 +181,48 @@ def create_meme_lab_from_brief(payload: CreateProjectFromBriefRequest):
 def create_meme_draft(lab_id: str, payload: CreateEpisodeRequest):
     project = _meme_lab_or_404(lab_id)
     return _create_episode_from_payload(project, payload)
+
+
+@router.post("/custom-studios/from-brief")
+def create_custom_studio_from_brief(payload: CreateProjectFromBriefRequest):
+    result = deps.briefing_service().create_project_from_brief(
+        name=payload.name,
+        project_feature=ProjectFeature.GENERATIVE_STUDIO,
+        recipe_family=RecipeFamily.CUSTOM_MODE,
+        master_brief=payload.master_brief,
+        attachment_asset_ids=payload.attachment_asset_ids,
+        reference_urls=payload.reference_urls,
+        feature_defaults=payload.feature_defaults,
+        overrides=payload.overrides,
+        initial_idea_count=payload.initial_idea_count,
+    )
+    project = result["project"]
+    return {
+        "custom_studio_id": project.project_id,
+        "custom_studio": project,
+        **result,
+    }
+
+
+@router.post("/auto-ai-labs/from-brief")
+def create_auto_ai_lab_from_brief(payload: CreateProjectFromBriefRequest):
+    result = deps.briefing_service().create_project_from_brief(
+        name=payload.name,
+        project_feature=ProjectFeature.GENERATIVE_STUDIO,
+        recipe_family=RecipeFamily.AUTO_AI_MODE,
+        master_brief=payload.master_brief,
+        attachment_asset_ids=payload.attachment_asset_ids,
+        reference_urls=payload.reference_urls,
+        feature_defaults=payload.feature_defaults,
+        overrides=payload.overrides,
+        initial_idea_count=payload.initial_idea_count,
+    )
+    project = result["project"]
+    return {
+        "auto_ai_lab_id": project.project_id,
+        "auto_ai_lab": project,
+        **result,
+    }
 
 
 @router.post("/remix/editorial-projects")

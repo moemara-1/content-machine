@@ -90,6 +90,16 @@
               <strong>Meme Studio</strong>
               <p>Build meme labs, generate concept batches, choose drafts, and export final meme videos.</p>
             </button>
+            <button id="chooserCustomCard" class="lane-card" type="button">
+              <span class="lane-kicker">Generative Studio</span>
+              <strong>Custom Mode</strong>
+              <p>Start from a blank creative brief, choose your own angle and format, and let the engine turn it into original short-form drafts.</p>
+            </button>
+            <button id="chooserAutoAiCard" class="lane-card" type="button">
+              <span class="lane-kicker">Generative Studio</span>
+              <strong>Auto AI Mode</strong>
+              <p>Use a local SearXNG-backed trend scan across the web, Reddit, news, and creator surfaces, then turn those signals into drafts that are ready for review and publishing.</p>
+            </button>
             <button id="chooserRemixCard" class="lane-card hidden" type="button">
               <span class="lane-kicker">Clip Studio</span>
               <strong>Clip Remix</strong>
@@ -127,6 +137,8 @@
               <select id="recipeFamilySelect" name="recipe_family">
                 <option value="series_3d">3D series</option>
                 <option value="meme_video">Meme video</option>
+                <option value="custom_mode">Custom mode</option>
+                <option value="auto_ai_mode">Auto AI mode</option>
               </select>
             </label>
             <div id="clipRemixSetupFields" class="field-cluster full hidden">
@@ -196,8 +208,8 @@
               <input name="youtube_url" type="url" placeholder="https://www.youtube.com/watch?v=..." />
             </label>
             <label class="full">
-              Source file
-              <input name="file" type="file" accept="video/*" />
+              Source file(s)
+              <input name="file" type="file" accept="video/*" multiple />
             </label>
             <label>
               Shorts / parts
@@ -284,7 +296,7 @@
               </div>
             </div>
             <div class="data-card">
-              <strong>OpenAI fallback</strong>
+              <strong>OpenAI / Codex fallback</strong>
               <p id="settingsOpenAiStatus">Checking connection status…</p>
               <div class="form-actions">
                 <button id="settingsOpenAiButton" class="secondary-button" type="button">Connect OpenAI</button>
@@ -375,7 +387,7 @@
               </label>
               <label>
                 File
-                <input name="file" type="file" required />
+                <input name="file" type="file" multiple required />
               </label>
               <div class="form-actions">
                 <button class="secondary-button" type="submit">Upload asset</button>
@@ -404,6 +416,7 @@
               <div class="form-actions">
                 <button class="secondary-button" type="submit">Add source</button>
               </div>
+              <p id="sourceFormStatus" class="muted form-status hidden" aria-live="polite"></p>
             </form>
 
             <div class="subpanel">
@@ -420,6 +433,18 @@
                 <span id="sourceCount" class="pill muted">0</span>
               </div>
               <div id="sourceList" class="stack-list empty-state">No sources attached yet.</div>
+            </div>
+
+            <div class="subpanel">
+              <div class="block-head">
+                <span id="inputsRegenerateTitle">Use current inputs</span>
+              </div>
+              <p id="inputsRegenerateNote" class="muted">
+                After changing assets or sources, regenerate from the current input set so the next draft reflects what is attached now.
+              </p>
+              <div class="form-actions">
+                <button id="inputsRegenerateButton" class="secondary-button" type="button">Regenerate from current inputs</button>
+              </div>
             </div>
           </section>
 
@@ -595,7 +620,7 @@
             <form id="publishEpisodeForm" class="stacked-form">
               <div class="form-grid">
                 <label>
-                  Finished clip
+                  Primary finished clip
                   <select name="output_id">
                     <option value="">Choose a finished clip</option>
                   </select>
@@ -621,6 +646,20 @@
                     <option value="private">Private</option>
                   </select>
                 </label>
+              </div>
+
+              <div class="data-card publish-output-picker">
+                <div class="publish-output-picker-head">
+                  <strong>Batch clip posting</strong>
+                  <div class="inline-actions">
+                    <button id="selectAllPublishOutputsButton" class="ghost-button" type="button">Select all</button>
+                    <button id="clearPublishOutputsButton" class="ghost-button" type="button">Clear</button>
+                  </div>
+                </div>
+                <p class="media-subtitle">Select one or more finished clips to queue for TikTok upload. For consecutive parts, you can queue the whole sequence together here.</p>
+                <div id="publishOutputChecklist" class="publish-output-checklist empty-state">
+                  No finished clips available yet.
+                </div>
               </div>
 
               <label class="full">

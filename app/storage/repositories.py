@@ -160,6 +160,8 @@ class JsonDirectoryRepository(Generic[ModelT]):
             "faceless_commentary": "faceless_motion_graphics",
             "explainer_storytelling": "faceless_motion_graphics",
             "meme_sketch": "meme_compositor",
+            "custom_shorts": "faceless_motion_graphics",
+            "auto_ai_shorts": "faceless_motion_graphics",
             "clip_remix_reaction": "meme_compositor",
             "host_persona_ugc": "avatar_talking_head",
         }
@@ -171,6 +173,10 @@ class JsonDirectoryRepository(Generic[ModelT]):
             return "clip_remix"
         if content_mode == "meme_sketch":
             return "meme_video"
+        if content_mode == "custom_shorts":
+            return "custom_mode"
+        if content_mode == "auto_ai_shorts":
+            return "auto_ai_mode"
         return "series_3d"
 
     def _infer_project_feature(self, payload: dict[str, object]) -> str:

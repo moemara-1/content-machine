@@ -116,6 +116,8 @@ class ScoreService:
                 "explainer_storytelling": 0.74,
                 "meme_sketch": 0.76,
                 "host_persona_ugc": 0.78,
+                "custom_shorts": 0.77,
+                "auto_ai_shorts": 0.79,
                 "clip_remix_reaction": 0.71,
             }
             return mode_bonus.get(project.content_mode.value, 0.68)

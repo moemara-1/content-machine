@@ -144,6 +144,48 @@ def probe_media_duration(path: str | Path) -> float | None:
     return _parse_duration_text(completed.stdout)
 
 
+def probe_media_dimensions(path: str | Path) -> tuple[int, int] | None:
+    ffprobe_path = shutil.which("ffprobe")
+    if not ffprobe_path:
+        ffmpeg_configured = Path(get_settings().ffmpeg_path)
+        if ffmpeg_configured.exists():
+            sibling = ffmpeg_configured.with_name("ffprobe")
+            if sibling.exists():
+                ffprobe_path = str(sibling)
+    if not ffprobe_path:
+        return None
+    completed = subprocess.run(
+        [
+            ffprobe_path,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        return None
+    try:
+        payload = json.loads(completed.stdout or "{}")
+        streams = payload.get("streams") or []
+        if not streams:
+            return None
+        width = int(streams[0].get("width") or 0)
+        height = int(streams[0].get("height") or 0)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    return width, height
+
+
 class SayVoiceProvider(VoiceProvider):
     name = "say_voice"
 

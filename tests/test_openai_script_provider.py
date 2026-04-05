@@ -108,6 +108,8 @@ def test_settings_resolve_openai_key_from_codex_auth(monkeypatch, tmp_path: Path
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_OAUTH_TOKEN_PATH", str(tmp_path / "missing-gemini-token.json"))
+    monkeypatch.setenv("GCLOUD_CONFIG_DIR", str(tmp_path / "missing-gcloud"))
 
     settings = Settings(_env_file=None)
 

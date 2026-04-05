@@ -21,10 +21,12 @@ from app.providers.ai_text_common import (
     build_episode_packet_prompt,
     build_idea_text_prompt,
     build_publish_caption_prompt,
+    build_remix_caption_prompt,
     normalize_clip_candidate_selection,
     normalize_episode_packet,
     normalize_idea_payload,
     normalize_publish_caption,
+    normalize_remix_caption,
     parse_json_response,
     serialize_character,
 )
@@ -115,6 +117,24 @@ class GeminiTextProvider(ScriptGenerationProvider):
         )
         fallback_caption = super().generate_publish_caption(episode, context)
         return normalize_publish_caption(parsed, fallback_caption=fallback_caption)
+
+    def generate_remix_caption(
+        self,
+        project: ContentProject | None,
+        source: Any,
+        candidate: Any,
+        context: dict[str, Any] | None = None,
+    ) -> str:
+        context = context or {}
+        if caption_override := context.get("caption_override"):
+            return str(caption_override)
+        parsed = self._generate_json(
+            system_instruction=self._remix_caption_instructions(),
+            prompt=build_remix_caption_prompt(project, source, candidate, context),
+            model_name=self.profile.publish_model or self.profile.model,
+        )
+        fallback_caption = super().generate_remix_caption(project, source, candidate, context)
+        return normalize_remix_caption(parsed, fallback_caption=fallback_caption)
 
     def select_viral_clip_candidates(
         self,
@@ -211,6 +231,15 @@ class GeminiTextProvider(ScriptGenerationProvider):
             "You write short-form social video captions. "
             "Return JSON only. "
             "Create a concise creator-native publish caption that preserves the episode hook and invites comments."
+        )
+
+    def _remix_caption_instructions(self) -> str:
+        return (
+            "You write short-form publish captions for remixed long-form video clips. "
+            "Return JSON only. "
+            "Keep consecutive story parts labeled clearly when the context says they are sequential uploads. "
+            "Do not mention part numbers for standalone viral clips. "
+            "Write clean creator-native copy that removes transcript repetition and feels ready to post."
         )
 
     def _clip_selection_instructions(self) -> str:

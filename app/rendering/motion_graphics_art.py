@@ -598,7 +598,12 @@ def _footer_box(episode: Episode, shot: ShotPlan) -> LayoutBox:
 def _headline_style_hint(episode: Episode) -> str:
     if episode.content_mode == ContentMode.FICTIONAL_SERIES:
         return "big-conflict headline"
-    if episode.content_mode in {ContentMode.FACELESS_COMMENTARY, ContentMode.EXPLAINER_STORYTELLING}:
+    if episode.content_mode in {
+        ContentMode.FACELESS_COMMENTARY,
+        ContentMode.EXPLAINER_STORYTELLING,
+        ContentMode.CUSTOM_SHORTS,
+        ContentMode.AUTO_AI_SHORTS,
+    }:
         return "editorial headline"
     if episode.content_mode == ContentMode.MEME_SKETCH:
         return "meme punchline headline"
@@ -666,6 +671,26 @@ def _palette_for_mode(content_mode: ContentMode) -> ColorPalette:
             text="#fff7ed",
             muted="#ffedd5",
             highlight="#c2410c",
+        ),
+        ContentMode.CUSTOM_SHORTS: ColorPalette(
+            gradient_start="#0f172a",
+            gradient_end="#4c1d95",
+            surface="#111827",
+            accent="#a78bfa",
+            accent_soft="#c4b5fd",
+            text="#f8fafc",
+            muted="#ddd6fe",
+            highlight="#7c3aed",
+        ),
+        ContentMode.AUTO_AI_SHORTS: ColorPalette(
+            gradient_start="#111827",
+            gradient_end="#0f766e",
+            surface="#0f172a",
+            accent="#2dd4bf",
+            accent_soft="#99f6e4",
+            text="#ecfeff",
+            muted="#ccfbf1",
+            highlight="#0f766e",
         ),
         ContentMode.CLIP_REMIX_REACTION: ColorPalette(
             gradient_start="#111827",
@@ -751,7 +776,12 @@ def _motion_treatment_for_shot(
             notes=("Keep the conflict readable to mainstream viewers.",),
         )
 
-    if episode.content_mode in {ContentMode.FACELESS_COMMENTARY, ContentMode.EXPLAINER_STORYTELLING}:
+    if episode.content_mode in {
+        ContentMode.FACELESS_COMMENTARY,
+        ContentMode.EXPLAINER_STORYTELLING,
+        ContentMode.CUSTOM_SHORTS,
+        ContentMode.AUTO_AI_SHORTS,
+    }:
         return MotionTreatmentSpec(
             camera_move="gentle_pan",
             overlay_motion="caption-build",
@@ -804,6 +834,8 @@ def _chip_role_hint(speaker_name: str, episode: Episode) -> str:
         return "cast member"
     if episode.content_mode == ContentMode.EXPLAINER_STORYTELLING:
         return "explainer voice"
+    if episode.content_mode == ContentMode.AUTO_AI_SHORTS:
+        return "trend voice"
     if episode.content_mode == ContentMode.MEME_SKETCH:
         return "comedy beat"
     return speaker_name.lower()

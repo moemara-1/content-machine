@@ -15,6 +15,7 @@ from app.providers.base import (
 )
 from app.providers.blender_render import BlenderRenderProfile, BlenderRenderProvider
 from app.providers.cli_lipsync import CliLipSyncProfile, CliLipSyncProvider
+from app.providers.codex_chatgpt import CodexChatGPTProfile, CodexChatGPTProvider
 from app.providers.gemini_text import GeminiTextProfile, GeminiTextProvider
 from app.providers.hunyuan_character import HunyuanCharacterProfile, HunyuanCharacterProvider
 from app.providers.local_media import SayVoiceProvider
@@ -41,6 +42,13 @@ class ProviderRegistry:
         template_script_provider = TemplateScriptProvider()
         self.script_providers = {
             template_script_provider.name: template_script_provider,
+            CodexChatGPTProvider.name: CodexChatGPTProvider(
+                CodexChatGPTProfile(
+                    binary=settings.codex_binary,
+                    model=settings.codex_model,
+                    timeout_seconds=settings.codex_timeout_seconds,
+                )
+            ),
             GeminiTextProvider.name: GeminiTextProvider(
                 GeminiTextProfile(
                     client_secret_path=settings.gemini_oauth_client_secret_path,

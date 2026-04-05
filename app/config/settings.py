@@ -55,12 +55,17 @@ def _fallback_env_defaults() -> dict[str, object]:
         "openai_api_base_url": "OPENAI_API_BASE_URL",
         "openai_script_model": "OPENAI_SCRIPT_MODEL",
         "openai_timeout_seconds": "OPENAI_TIMEOUT_SECONDS",
+        "codex_binary": "CODEX_BINARY",
+        "codex_model": "CODEX_MODEL",
+        "codex_timeout_seconds": "CODEX_TIMEOUT_SECONDS",
         "gemini_oauth_client_secret_path": "GEMINI_OAUTH_CLIENT_SECRET_PATH",
         "gemini_oauth_token_path": "GEMINI_OAUTH_TOKEN_PATH",
         "gemini_python_binary": "GEMINI_PYTHON_BINARY",
         "gemini_login_entrypoint": "GEMINI_LOGIN_ENTRYPOINT",
         "gcloud_binary": "GCLOUD_BINARY",
         "gcloud_config_dir": "GCLOUD_CONFIG_DIR",
+        "searxng_base_url": "SEARXNG_BASE_URL",
+        "searxng_timeout_seconds": "SEARXNG_TIMEOUT_SECONDS",
         "gemini_gcp_project": "GEMINI_GCP_PROJECT",
         "gemini_gcp_location": "GEMINI_GCP_LOCATION",
         "gemini_text_model": "GEMINI_TEXT_MODEL",
@@ -173,6 +178,10 @@ def _default_openai_local_secret_path() -> Path:
     return Path(__file__).resolve().parents[2] / ".secrets" / "openai_api_key"
 
 
+def _default_codex_binary() -> str:
+    return "codex"
+
+
 def _default_gemini_oauth_client_secret_path() -> Path:
     return Path(__file__).resolve().parents[2] / ".secrets" / "gemini_client_secret.json"
 
@@ -209,16 +218,37 @@ def _read_openai_local_secret(path: Path | None = None) -> str | None:
     return value or None
 
 
-def _default_openai_api_key() -> str | None:
-    if env_value := os.getenv("OPENAI_API_KEY"):
-        return env_value
-
+def _read_codex_auth_payload() -> dict[str, object] | None:
     auth_path = Path.home() / ".codex" / "auth.json"
     try:
         payload = json.loads(auth_path.read_text(encoding="utf-8"))
     except (FileNotFoundError, OSError, json.JSONDecodeError):
         return None
+    return payload if isinstance(payload, dict) else None
 
+
+def codex_chatgpt_status() -> dict[str, object]:
+    payload = _read_codex_auth_payload() or {}
+    auth_mode = str(payload.get("auth_mode") or "").strip() or "none"
+    api_key = payload.get("OPENAI_API_KEY")
+    tokens = payload.get("tokens")
+    chatgpt_logged_in = auth_mode == "chatgpt" and isinstance(tokens, dict) and bool(tokens)
+    generated_api_key = isinstance(api_key, str) and bool(api_key.strip())
+    return {
+        "auth_mode": auth_mode,
+        "chatgpt_logged_in": chatgpt_logged_in,
+        "generated_api_key": generated_api_key,
+    }
+
+
+def _default_openai_api_key() -> str | None:
+    if env_value := os.getenv("OPENAI_API_KEY"):
+        return env_value
+
+    payload = _read_codex_auth_payload()
+    if payload is None:
+        override_path = os.getenv("OPENAI_LOCAL_SECRET_PATH")
+        return _read_openai_local_secret(Path(override_path)) if override_path else _read_openai_local_secret()
     api_key = payload.get("OPENAI_API_KEY") if isinstance(payload, dict) else None
     if isinstance(api_key, str) and api_key.strip():
         return api_key.strip()
@@ -237,6 +267,8 @@ def _default_script_provider() -> str:
     )
     if candidate.exists() or adc_candidate.exists():
         return "gemini_text"
+    if codex_chatgpt_status()["chatgpt_logged_in"]:
+        return "codex_chatgpt"
     return "openai_script" if _default_openai_api_key() else "template"
 
 
@@ -280,12 +312,17 @@ class Settings(BaseSettings):
     openai_api_base_url: str = "https://api.openai.com/v1"
     openai_script_model: str = "gpt-5-mini"
     openai_timeout_seconds: int = Field(default=60, ge=10, le=600)
+    codex_binary: str = Field(default_factory=_default_codex_binary)
+    codex_model: str | None = None
+    codex_timeout_seconds: int = Field(default=180, ge=30, le=1800)
     gemini_oauth_client_secret_path: Path = Field(default_factory=_default_gemini_oauth_client_secret_path)
     gemini_oauth_token_path: Path = Field(default_factory=_default_gemini_oauth_token_path)
     gemini_python_binary: str = Field(default_factory=_default_project_python)
     gemini_login_entrypoint: str = Field(default_factory=_default_gemini_login_entrypoint)
     gcloud_binary: str = Field(default_factory=_default_gcloud_binary)
     gcloud_config_dir: Path = Field(default_factory=_default_gcloud_config_dir)
+    searxng_base_url: str | None = "http://127.0.0.1:8888"
+    searxng_timeout_seconds: int = Field(default=8, ge=2, le=60)
     gemini_gcp_project: str | None = None
     gemini_gcp_location: str = "global"
     gemini_text_model: str = "gemini-2.5-flash"

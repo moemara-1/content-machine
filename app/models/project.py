@@ -149,6 +149,22 @@ class HostPersonaConfig(ModelBase):
     recurring_segments: list[str] = Field(default_factory=list)
 
 
+class CustomShortsConfig(ModelBase):
+    content_mode: Literal[ContentMode.CUSTOM_SHORTS] = ContentMode.CUSTOM_SHORTS
+    creative_direction: str
+    format_preferences: list[str] = Field(default_factory=list)
+    narration_style: str = "adapt to the brief"
+    source_rules: list[str] = Field(default_factory=list)
+
+
+class AutoAIShortsConfig(ModelBase):
+    content_mode: Literal[ContentMode.AUTO_AI_SHORTS] = ContentMode.AUTO_AI_SHORTS
+    trend_focus: str
+    research_sources: list[str] = Field(default_factory=lambda: ["reddit", "google_news", "hacker_news"])
+    posting_goal: str = "Ship trend-aware short-form clips that are ready for review and publishing."
+    topic_guardrails: list[str] = Field(default_factory=list)
+
+
 class ClipRemixConfig(ModelBase):
     content_mode: Literal[ContentMode.CLIP_REMIX_REACTION] = ContentMode.CLIP_REMIX_REACTION
     source_policy: list[str]
@@ -162,6 +178,8 @@ ProjectConfig = Annotated[
     | ExplainerConfig
     | MemeSketchConfig
     | HostPersonaConfig
+    | CustomShortsConfig
+    | AutoAIShortsConfig
     | ClipRemixConfig,
     Field(discriminator="content_mode"),
 ]

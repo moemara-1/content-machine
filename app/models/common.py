@@ -62,6 +62,8 @@ class ContentMode(str, Enum):
     EXPLAINER_STORYTELLING = "explainer_storytelling"
     MEME_SKETCH = "meme_sketch"
     HOST_PERSONA_UGC = "host_persona_ugc"
+    CUSTOM_SHORTS = "custom_shorts"
+    AUTO_AI_SHORTS = "auto_ai_shorts"
     CLIP_REMIX_REACTION = "clip_remix_reaction"
 
 
@@ -69,6 +71,8 @@ class RecipeFamily(str, Enum):
     SERIES_3D = "series_3d"
     CLIP_REMIX = "clip_remix"
     MEME_VIDEO = "meme_video"
+    CUSTOM_MODE = "custom_mode"
+    AUTO_AI_MODE = "auto_ai_mode"
 
 
 class ProjectFeature(str, Enum):

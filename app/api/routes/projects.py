@@ -15,7 +15,9 @@ from app.api.schemas import (
     HeroCastGenerateRequest,
     HeroCastPlanRequest,
     PublishOutputRequest,
+    UpdateProjectAssetRequest,
     UpdateProjectIdentityRequest,
+    UpdateProjectSourceRequest,
 )
 from app.models.assets import HeroCharacterAssetBlueprint
 from app.models.common import RecipeFamily, VisualMode, VisualStyle
@@ -247,6 +249,30 @@ async def upload_project_asset(
     return {"project_id": project_id, "asset": asset}
 
 
+@router.patch("/{project_id}/assets/{asset_id}")
+def update_project_asset(project_id: str, asset_id: str, payload: UpdateProjectAssetRequest):
+    _get_project_or_404(project_id)
+    try:
+        asset = deps.clip_remix_service().update_project_asset(
+            project_id=project_id,
+            asset_id=asset_id,
+            label=payload.label,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"project_id": project_id, "asset": asset}
+
+
+@router.delete("/{project_id}/assets/{asset_id}")
+def delete_project_asset(project_id: str, asset_id: str):
+    _get_project_or_404(project_id)
+    try:
+        result = deps.clip_remix_service().delete_project_asset(project_id=project_id, asset_id=asset_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"project_id": project_id, **result}
+
+
 @router.post("/{project_id}/assets/bootstrap")
 def bootstrap_project_assets(project_id: str, force: bool = False):
     project = _get_project_or_404(project_id)
@@ -305,6 +331,31 @@ def create_project_source(project_id: str, payload: CreateProjectSourceRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"project_id": project_id, "source": source}
+
+
+@router.patch("/{project_id}/sources/{source_id}")
+def update_project_source(project_id: str, source_id: str, payload: UpdateProjectSourceRequest):
+    _get_project_or_404(project_id)
+    try:
+        source = deps.clip_remix_service().update_project_source(
+            project_id=project_id,
+            source_id=source_id,
+            title=payload.title,
+            youtube_url=payload.youtube_url,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"project_id": project_id, "source": source}
+
+
+@router.delete("/{project_id}/sources/{source_id}")
+def delete_project_source(project_id: str, source_id: str):
+    _get_project_or_404(project_id)
+    try:
+        result = deps.clip_remix_service().delete_project_source(project_id=project_id, source_id=source_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"project_id": project_id, **result}
 
 
 @router.post("/{project_id}/clip-jobs/analyze")
@@ -378,6 +429,9 @@ def publish_project_output(project_id: str, payload: PublishOutputRequest):
 @router.post("/{project_id}/ideas/generate")
 def generate_ideas(project_id: str, payload: GenerateIdeasRequest):
     project = _get_project_or_404(project_id)
+    if project.recipe_family == RecipeFamily.AUTO_AI_MODE:
+        deps.trend_research_service().refresh_project_research(project)
+        deps.project_service().save_project(project)
     ideas = deps.story_engine_service().generate_episode_ideas(
         project,
         count=payload.count,

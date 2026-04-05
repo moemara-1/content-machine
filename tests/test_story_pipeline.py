@@ -29,7 +29,7 @@ from app.models.common import (
     VisualStyle,
 )
 from app.models.episode import Episode
-from app.models.remix import ClipJobState, ProjectSource, ProjectSourceKind
+from app.models.remix import ClipCandidate, ClipJob, ClipJobState, ProjectSource, ProjectSourceKind
 from app.models.jobs import ProviderTask
 from app.models.jobs import PublishJob, RenderJob
 from app.models.experiments import ExperimentConfig, ExperimentDimension
@@ -38,6 +38,7 @@ from app.providers.registry import ProviderRegistry
 from app.providers.base import ScriptGenerationProvider
 from app.publishing.service import PublishingService
 from app.rendering.assembler import VideoAssembler
+from app.research.service import TrendResearchService
 from app.scoring.service import ScoreService
 from app.remix.service import ClipRemixService
 from app.storage.repositories import (
@@ -90,6 +91,7 @@ def clear_dependency_caches() -> None:
     deps.clip_remix_service.cache_clear()
     deps.show_service.cache_clear()
     deps.story_engine_service.cache_clear()
+    deps.trend_research_service.cache_clear()
     deps.experiment_service.cache_clear()
     deps.analytics_service.cache_clear()
     deps.video_assembler.cache_clear()
@@ -194,6 +196,49 @@ def test_story_engine_generates_ranked_ideas_for_all_content_modes(tmp_path: Pat
         assert all(idea.content_mode == content_mode for idea in ideas)
         assert all(idea.visual_pipeline == PIPELINE_BY_MODE[content_mode].pipeline_type for idea in ideas)
         assert ideas[0].score_breakdown["total"] >= ideas[-1].score_breakdown["total"]
+
+
+def test_trend_research_prefers_searxng_when_available(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    settings = Settings(
+        data_dir=tmp_path,
+        output_dir=tmp_path / "output",
+        searxng_base_url="http://127.0.0.1:8888",
+    )
+    service = TrendResearchService(settings)
+    project = build_generic_project(
+        name="Auto Trend Lab",
+        content_mode=ContentMode.AUTO_AI_SHORTS,
+    )
+
+    def fake_fetch_json(url: str, *, timeout: int = 5) -> dict[str, object]:
+        if "127.0.0.1:8888/search" in url:
+            return {
+                "results": [
+                    {
+                        "title": "Reddit creators react to new AI editing format",
+                        "url": "https://www.reddit.com/r/Creators/comments/example",
+                        "content": "Creators are arguing about a new short-form format.",
+                        "engines": ["google"],
+                    },
+                    {
+                        "title": "YouTube Shorts retention tactics this week",
+                        "url": "https://www.youtube.com/watch?v=example",
+                        "content": "A creator breakdown of retention tactics.",
+                        "engines": ["bing"],
+                    },
+                ]
+            }
+        return {}
+
+    monkeypatch.setattr(service, "_fetch_json", fake_fetch_json)
+
+    payload = service.refresh_project_research(project)
+
+    assert payload["provider"] == "searxng"
+    assert payload["provider_status"] == "ready"
+    assert payload["signal_count"] == 2
+    assert payload["signals"][0]["source"] == "reddit"
+    assert payload["signals"][1]["source"] == "youtube"
 
 
 def test_variant_episode_creation_and_render_job(tmp_path: Path):
@@ -699,7 +744,7 @@ def test_delete_project_cascades_related_records_and_files(client: TestClient, t
 
     clip_job_response = client.post(
         f"/api/projects/{project_id}/clip-jobs/analyze",
-        json={"source_id": source["source_id"], "preferred_clip_count": 2},
+        json={"source_id": source["source_id"], "preferred_clip_count": 2, "analysis_mode": "consecutive_parts"},
     )
     assert clip_job_response.status_code == 200
     clip_job = clip_job_response.json()
@@ -890,6 +935,142 @@ def test_brief_creation_and_clip_remix_pipeline_routes(client: TestClient, tmp_p
     assert publish_jobs_response.json()["publish_jobs"] == []
 
 
+def test_project_input_routes_support_edit_remove_and_clear_recipe_inputs(client: TestClient, tmp_path: Path):
+    project_response = client.post(
+        "/api/projects/from-brief",
+        json={
+            "name": "Input Control",
+            "recipe_family": "series_3d",
+            "master_brief": "Build a recurring show from the current references.",
+            "reference_urls": ["https://example.com/original"],
+            "attachment_asset_ids": [],
+        },
+    )
+    assert project_response.status_code == 200
+    project_id = project_response.json()["project"]["project_id"]
+
+    settings = deps.settings()
+    sample_video = tmp_path / "input_control.mp4"
+    subprocess.run(
+        [
+            settings.ffmpeg_path,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x224488:s=720x1280:d=5",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=stereo",
+            "-shortest",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(sample_video),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    with sample_video.open("rb") as handle:
+        upload_response = client.post(
+            f"/api/projects/{project_id}/assets/upload",
+            files={"file": ("input_control.mp4", handle, "video/mp4")},
+            data={"label": "Original Board"},
+        )
+    assert upload_response.status_code == 200
+    asset = upload_response.json()["asset"]
+
+    patch_asset_response = client.patch(
+        f"/api/projects/{project_id}/assets/{asset['asset_id']}",
+        json={"label": "Updated Board"},
+    )
+    assert patch_asset_response.status_code == 200
+    assert patch_asset_response.json()["asset"]["label"] == "Updated Board"
+
+    refine_response = client.post(
+        f"/api/projects/{project_id}/briefs/refine",
+        json={
+            "master_brief": "Build a recurring show from the current references.",
+            "attachment_asset_ids": [asset["asset_id"]],
+            "reference_urls": ["https://example.com/original"],
+            "note": "Attach the updated board.",
+        },
+    )
+    assert refine_response.status_code == 200
+    assert refine_response.json()["recipe"]["attachment_asset_ids"] == [asset["asset_id"]]
+
+    clear_response = client.post(
+        f"/api/projects/{project_id}/briefs/refine",
+        json={
+            "master_brief": "Build a recurring show from the current references.",
+            "attachment_asset_ids": [],
+            "reference_urls": [],
+            "note": "Clear linked inputs.",
+        },
+    )
+    assert clear_response.status_code == 200
+    assert clear_response.json()["recipe"]["attachment_asset_ids"] == []
+    assert clear_response.json()["recipe"]["reference_urls"] == []
+
+    create_source_response = client.post(
+        f"/api/projects/{project_id}/sources",
+        json={
+            "title": "Board Source",
+            "rights_confirmed": True,
+            "asset_id": asset["asset_id"],
+        },
+    )
+    assert create_source_response.status_code == 200
+    source = create_source_response.json()["source"]
+
+    patch_source_response = client.patch(
+        f"/api/projects/{project_id}/sources/{source['source_id']}",
+        json={"title": "Renamed Board Source"},
+    )
+    assert patch_source_response.status_code == 200
+    assert patch_source_response.json()["source"]["title"] == "Renamed Board Source"
+
+    analyze_response = client.post(
+        f"/api/projects/{project_id}/clip-jobs/analyze",
+        json={
+            "source_id": source["source_id"],
+            "preferred_clip_count": 2,
+            "analysis_mode": "speaker_turns",
+            "framing_mode": "speaker_focus",
+            "subtitle_preset": "clean",
+            "min_clip_seconds": 8,
+            "max_clip_seconds": 18,
+        },
+    )
+    assert analyze_response.status_code == 200
+    clip_job_id = analyze_response.json()["clip_job_id"]
+
+    delete_asset_response = client.delete(f"/api/projects/{project_id}/assets/{asset['asset_id']}")
+    assert delete_asset_response.status_code == 200
+    delete_payload = delete_asset_response.json()
+    assert delete_payload["deleted"] is True
+    assert delete_payload["removed_source_ids"] == [source["source_id"]]
+    assert delete_payload["removed_clip_job_ids"] == [clip_job_id]
+
+    assets_response = client.get(f"/api/projects/{project_id}/assets")
+    assert assets_response.status_code == 200
+    assert assets_response.json()["uploaded_assets"] == []
+
+    sources_response = client.get(f"/api/projects/{project_id}/sources")
+    assert sources_response.status_code == 200
+    assert sources_response.json()["sources"] == []
+
+    clip_jobs_response = client.get(f"/api/projects/{project_id}/clip-jobs")
+    assert clip_jobs_response.status_code == 200
+    assert clip_jobs_response.json()["clip_jobs"] == []
+
+
 def test_prompt_packet_includes_full_frame_guardrails(client: TestClient):
     project_response = client.post(
         "/api/projects",
@@ -1050,7 +1231,21 @@ def test_publishing_service_state_machine(tmp_path: Path):
     assert refreshed.state == PublishState.REVIEW_REQUIRED
 
 
-def test_workspace_alias_routes_and_dev_filtering(client: TestClient):
+def test_workspace_alias_routes_and_dev_filtering(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        deps.trend_research_service(),
+        "_collect_public_signals",
+        lambda queries: [
+            {
+                "source": "reddit",
+                "query": queries[0],
+                "title": "Creators are arguing about ultra-fast AI shorts",
+                "url": "https://reddit.example/ai-shorts",
+                "snippet": "A creator thread debating whether fast AI shorts are saturating feeds.",
+                "score": 1200,
+            }
+        ],
+    )
     show_response = client.post(
         "/api/shows/from-brief",
         json={
@@ -1094,6 +1289,44 @@ def test_workspace_alias_routes_and_dev_filtering(client: TestClient):
     assert meme_payload["lab_id"] == meme_payload["project"]["project_id"]
     assert meme_payload["lab"]["recipe_family"] == "meme_video"
 
+    custom_response = client.post(
+        "/api/custom-studios/from-brief",
+        json={
+            "name": "Anything Lab",
+            "master_brief": "Make any kind of original short-form content from a custom brief.",
+            "reference_urls": [],
+            "attachment_asset_ids": [],
+            "feature_defaults": {},
+            "overrides": {},
+            "initial_idea_count": 2,
+        },
+    )
+    assert custom_response.status_code == 200
+    custom_payload = custom_response.json()
+    assert custom_payload["custom_studio_id"] == custom_payload["project"]["project_id"]
+    assert custom_payload["custom_studio"]["recipe_family"] == "custom_mode"
+
+    auto_ai_response = client.post(
+        "/api/auto-ai-labs/from-brief",
+        json={
+            "name": "Trend Radar",
+            "master_brief": "Research Reddit and public trend signals, then turn them into TikTok-ready short ideas.",
+            "reference_urls": [],
+            "attachment_asset_ids": [],
+            "feature_defaults": {},
+            "overrides": {},
+            "initial_idea_count": 2,
+        },
+    )
+    assert auto_ai_response.status_code == 200
+    auto_ai_payload = auto_ai_response.json()
+    assert auto_ai_payload["auto_ai_lab_id"] == auto_ai_payload["project"]["project_id"]
+    assert auto_ai_payload["auto_ai_lab"]["recipe_family"] == "auto_ai_mode"
+    research = auto_ai_payload["project"]["recipe_profile"]["model_defaults"]["trend_research"]
+    assert research["status"] == "ready"
+    assert research["signal_count"] == 1
+    assert len(auto_ai_payload["ideas"]) == 2
+
     editorial_response = client.post(
         "/api/remix/editorial-projects",
         json={
@@ -1125,6 +1358,8 @@ def test_workspace_alias_routes_and_dev_filtering(client: TestClient):
     visible_names = {project["name"] for project in visible_projects.json()["projects"]}
     assert "Office Orbit" in visible_names
     assert "Reaction Meme Lab" in visible_names
+    assert "Anything Lab" in visible_names
+    assert "Trend Radar" in visible_names
     assert "Podcast Hook Desk" in visible_names
     assert "Ops Smoke" not in visible_names
 
@@ -1212,17 +1447,30 @@ def test_direct_remix_session_and_outputs_library(client: TestClient, monkeypatc
     assert payload["session"]["recipe_family"] == "clip_remix"
     assert payload["session"]["recipe_profile"]["model_defaults"]["clip_remix_mode"] == "clip_remix"
     assert payload["clip_job"]["state"] == "review_required"
-    assert len(payload["clip_job"]["candidates"]) == 3
     assert payload["clip_job"]["metadata"]["analysis_config"]["analysis_mode"] == "viral_intelligence"
+    assert payload["clip_job"]["candidates"] == []
+    assert "transcript" in (payload["clip_job"]["error"] or "").lower()
 
     clip_job = deps.clip_job_repository().get(payload["clip_job"]["clip_job_id"])
+    synthetic_candidate = ClipCandidate(
+        source_id=payload["source"]["source_id"],
+        title="Part 1",
+        start_seconds=0.0,
+        end_seconds=18.0,
+        transcript_excerpt="Wait, this is where the whole thing changes.",
+        hook_reason="Synthetic test candidate for output library coverage.",
+        vertical_strategy="speaker_focus",
+        subtitle_strategy="karaoke_subtitles",
+    )
+    clip_job.candidates = [synthetic_candidate]
+    clip_job.approved_candidate_ids = [synthetic_candidate.candidate_id]
     clip_job.output_video_paths = ["/tmp/interview_hooks_export.mp4"]
     clip_job.status = JobStatus.SUCCEEDED
     clip_job.state = ClipJobState.SUCCEEDED
     clip_job.metadata["rendered_outputs"] = [
         {
-            "output_id": f"{clip_job.clip_job_id}:{clip_job.candidates[0].candidate_id}",
-            "candidate_id": clip_job.candidates[0].candidate_id,
+            "output_id": f"{clip_job.clip_job_id}:{synthetic_candidate.candidate_id}",
+            "candidate_id": synthetic_candidate.candidate_id,
             "title": "Part 1",
             "path": "/tmp/interview_hooks_export.mp4",
             "source_id": payload["source"]["source_id"],
@@ -1419,6 +1667,62 @@ def test_viral_intelligence_clip_analysis_uses_ai_editorial_selection(tmp_path: 
     assert any("Prioritized clips" in note for note in job.analysis_notes)
 
 
+def test_viral_intelligence_blocks_when_transcript_is_missing(tmp_path: Path):
+    settings = Settings(
+        data_dir=tmp_path,
+        output_dir=tmp_path / "output",
+        default_script_provider="template",
+        openai_api_key=None,
+        n8n_publish_webhook_url=None,
+        n8n_publish_status_webhook_url=None,
+        n8n_publish_shared_secret=None,
+        tiktok_uploader_username=None,
+    )
+    project_repo = ProjectRepository(tmp_path)
+    asset_repo = ProjectAssetRepository(tmp_path)
+    source_repo = ProjectSourceRepository(tmp_path)
+    clip_repo = ClipJobRepository(tmp_path)
+
+    project = build_generic_project(name="Clip Lab", content_mode=ContentMode.CLIP_REMIX_REACTION)
+    project.project_id = "project_clip_blocked"
+    project_repo.save(project)
+    source = source_repo.save(
+        ProjectSource(
+            project_id=project.project_id,
+            kind=ProjectSourceKind.UPLOADED_ASSET,
+            rights_confirmed=True,
+            title="Transcript Missing Source",
+            local_media_path="/tmp/missing.mp4",
+            transcript_text=None,
+            duration_seconds=42.0,
+        )
+    )
+
+    service = ClipRemixService(
+        settings,
+        project_repo,
+        asset_repo,
+        source_repo,
+        clip_repo,
+        ProviderRegistry(settings).get_script_provider(),
+    )
+    job = service.analyze_source(
+        project_id=project.project_id,
+        source_id=source.source_id,
+        preferred_clip_count=3,
+        analysis_mode="viral_intelligence",
+        framing_mode="auto",
+        subtitle_preset="clean",
+        min_clip_seconds=6,
+        max_clip_seconds=16,
+    )
+
+    assert job.state == ClipJobState.REVIEW_REQUIRED
+    assert job.candidates == []
+    assert "transcript" in (job.error or "").lower()
+    assert job.metadata["editorial_selection"]["blocked_reason"] == "missing_transcript"
+
+
 def test_clip_transcript_parser_normalizes_html_and_rolling_cues(tmp_path: Path):
     settings = Settings(
         data_dir=tmp_path,
@@ -1449,6 +1753,372 @@ def test_clip_transcript_parser_normalizes_html_and_rolling_cues(tmp_path: Path)
     )
     assert len(cues) == 1
     assert cues[0]["text"] == "And you know, but what else has he done that makes sustainable abundance?"
+
+
+def test_publish_output_caption_for_consecutive_parts_uses_part_number_and_source_title(tmp_path: Path):
+    project = build_generic_project(name="Clip Lab", content_mode=ContentMode.CLIP_REMIX_REACTION)
+    project.project_id = "project_publish_parts"
+    project_repo = ProjectRepository(tmp_path)
+    source_repo = ProjectSourceRepository(tmp_path)
+    clip_repo = ClipJobRepository(tmp_path)
+    publish_repo = PublishJobRepository(tmp_path)
+    render_repo = RenderJobRepository(tmp_path)
+    episode_repo = EpisodeRepository(tmp_path)
+    project_repo.save(project)
+    source = source_repo.save(
+        ProjectSource(
+            project_id=project.project_id,
+            kind=ProjectSourceKind.YOUTUBE_URL,
+            rights_confirmed=True,
+            title="Founder Interview",
+            source_url="https://www.youtube.com/watch?v=test",
+            local_media_path="/tmp/founder.mp4",
+            transcript_text="WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nWait, this is where the whole thing changes.\n",
+            duration_seconds=18.0,
+        )
+    )
+    candidate = ClipCandidate(
+        source_id=source.source_id,
+        title="Part 1",
+        start_seconds=0.0,
+        end_seconds=18.0,
+        transcript_excerpt="Wait, this is where the whole thing changes.",
+        hook_reason="Sequential part",
+        vertical_strategy="speaker_focus",
+        subtitle_strategy="clean_subtitles",
+        metadata={"analysis_mode": "consecutive_parts", "part_number": 1},
+    )
+    clip_job = ClipJob(
+        project_id=project.project_id,
+        source_id=source.source_id,
+        candidates=[candidate],
+        approved_candidate_ids=[candidate.candidate_id],
+        output_video_paths=["/tmp/part1.mp4"],
+        metadata={
+            "rendered_outputs": [
+                {
+                    "output_id": f"clipjob_demo:{candidate.candidate_id}",
+                    "candidate_id": candidate.candidate_id,
+                    "title": "Part 1",
+                    "path": "/tmp/part1.mp4",
+                    "source_id": source.source_id,
+                    "source_title": source.title,
+                    "part_number": 1,
+                    "analysis_mode": "consecutive_parts",
+                }
+            ]
+        },
+    )
+    clip_repo.save(clip_job)
+    publishing = PublishingService(
+        publish_repo,
+        render_repo,
+        clip_repo,
+        project_repo,
+        episode_repo,
+        source_repo,
+        ProviderRegistry(
+            Settings(
+                data_dir=tmp_path,
+                output_dir=tmp_path / "output",
+                default_script_provider="template",
+                openai_api_key=None,
+                default_publishing_provider="tiktok_n8n_manual",
+                n8n_publish_webhook_url=None,
+                n8n_publish_status_webhook_url=None,
+                n8n_publish_shared_secret=None,
+                tiktok_uploader_username=None,
+            )
+        ),
+    )
+
+    job = publishing.publish_output(project_id=project.project_id, output_id=f"{clip_job.clip_job_id}:{candidate.candidate_id}")
+
+    assert job.caption.startswith("Part 1 of Founder Interview")
+    assert "whole thing changes" in job.caption
+
+
+def test_publish_output_caption_for_viral_mode_does_not_leak_part_prefix(tmp_path: Path):
+    project = build_generic_project(name="Clip Lab", content_mode=ContentMode.CLIP_REMIX_REACTION)
+    project.project_id = "project_publish_viral"
+    project_repo = ProjectRepository(tmp_path)
+    source_repo = ProjectSourceRepository(tmp_path)
+    clip_repo = ClipJobRepository(tmp_path)
+    publish_repo = PublishJobRepository(tmp_path)
+    render_repo = RenderJobRepository(tmp_path)
+    episode_repo = EpisodeRepository(tmp_path)
+    project_repo.save(project)
+    source = source_repo.save(
+        ProjectSource(
+            project_id=project.project_id,
+            kind=ProjectSourceKind.YOUTUBE_URL,
+            rights_confirmed=True,
+            title="AI Slop IRL",
+            source_url="https://www.youtube.com/watch?v=test",
+            local_media_path="/tmp/viral.mp4",
+            transcript_text="WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nHuman content is superior to AI.\n",
+            duration_seconds=18.0,
+        )
+    )
+    candidate = ClipCandidate(
+        source_id=source.source_id,
+        title="Human content is superior to AI",
+        start_seconds=0.0,
+        end_seconds=18.0,
+        transcript_excerpt="Human content is superior to AI.",
+        hook_reason="Standalone hook.",
+        vertical_strategy="face_focus",
+        subtitle_strategy="clean_subtitles",
+        metadata={"analysis_mode": "viral_intelligence", "caption_strategy": "Human-made beats AI slop every time."},
+    )
+    clip_job = ClipJob(
+        project_id=project.project_id,
+        source_id=source.source_id,
+        candidates=[candidate],
+        approved_candidate_ids=[candidate.candidate_id],
+        output_video_paths=["/tmp/viral.mp4"],
+        metadata={
+            "analysis_config": {"analysis_mode": "viral_intelligence"},
+            "rendered_outputs": [
+                {
+                    "output_id": f"clipjob_demo:{candidate.candidate_id}",
+                    "candidate_id": candidate.candidate_id,
+                    "title": candidate.title,
+                    "path": "/tmp/viral.mp4",
+                    "source_id": source.source_id,
+                    "source_title": source.title,
+                    "caption_preview": "Human-made beats AI slop every time.",
+                    "analysis_mode": "viral_intelligence",
+                }
+            ],
+        },
+    )
+    clip_repo.save(clip_job)
+    registry = ProviderRegistry(
+        Settings(
+            data_dir=tmp_path,
+            output_dir=tmp_path / "output",
+            default_script_provider="template",
+            openai_api_key=None,
+            default_publishing_provider="tiktok_n8n_manual",
+            n8n_publish_webhook_url=None,
+            n8n_publish_status_webhook_url=None,
+            n8n_publish_shared_secret=None,
+            tiktok_uploader_username=None,
+        )
+    )
+    publishing = PublishingService(
+        publish_repo,
+        render_repo,
+        clip_repo,
+        project_repo,
+        episode_repo,
+        source_repo,
+        registry,
+    )
+
+    job = publishing.publish_output(project_id=project.project_id, output_id=f"{clip_job.clip_job_id}:{candidate.candidate_id}")
+
+    assert not job.caption.startswith("Part ")
+    assert "AI slop IRL" not in job.caption or "Part" not in job.caption
+
+
+def test_vertical_filter_graph_prefers_full_portrait_crop_over_blurred_poster(tmp_path: Path):
+    settings = Settings(
+        data_dir=tmp_path,
+        output_dir=tmp_path / "output",
+        default_script_provider="template",
+        openai_api_key=None,
+        n8n_publish_webhook_url=None,
+        n8n_publish_status_webhook_url=None,
+        n8n_publish_shared_secret=None,
+        tiktok_uploader_username=None,
+    )
+    clip_service = ClipRemixService(
+        settings,
+        ProjectRepository(tmp_path),
+        ProjectAssetRepository(tmp_path),
+        ProjectSourceRepository(tmp_path),
+        ClipJobRepository(tmp_path),
+        ProviderRegistry(settings).get_script_provider(),
+    )
+    candidate = ClipCandidate(
+        source_id="source_demo",
+        title="Candidate Clip 1",
+        start_seconds=0.0,
+        end_seconds=18.0,
+        transcript_excerpt="Wait, this is the part that changes everything.",
+        hook_reason="Strong opening hook.",
+        vertical_strategy="speaker_focus",
+        subtitle_strategy="clean_subtitles",
+    )
+
+    graph = clip_service._build_vertical_filter_graph(
+        candidate,
+        None,
+        source_dimensions=(1920, 1080),
+    )
+
+    assert "boxblur" not in graph
+    assert "overlay=" not in graph
+    assert "crop=w=" in graph
+    assert "scale=720:1280" in graph
+    assert "setpts=PTS-STARTPTS" in graph
+
+
+def test_vertical_filter_graph_styles_burned_subtitles(tmp_path: Path):
+    settings = Settings(
+        data_dir=tmp_path,
+        output_dir=tmp_path / "output",
+        default_script_provider="template",
+        openai_api_key=None,
+        n8n_publish_webhook_url=None,
+        n8n_publish_status_webhook_url=None,
+        n8n_publish_shared_secret=None,
+        tiktok_uploader_username=None,
+    )
+    clip_service = ClipRemixService(
+        settings,
+        ProjectRepository(tmp_path),
+        ProjectAssetRepository(tmp_path),
+        ProjectSourceRepository(tmp_path),
+        ClipJobRepository(tmp_path),
+        ProviderRegistry(settings).get_script_provider(),
+    )
+    candidate = ClipCandidate(
+        source_id="source_demo",
+        title="Candidate Clip 1",
+        start_seconds=0.0,
+        end_seconds=18.0,
+        transcript_excerpt="Wait, this is the part that changes everything.",
+        hook_reason="Strong opening hook.",
+        vertical_strategy="speaker_focus",
+        subtitle_strategy="clean_subtitles",
+    )
+
+    graph = clip_service._build_vertical_filter_graph(
+        candidate,
+        Path("/tmp/demo.srt"),
+        source_dimensions=(1920, 1080),
+    )
+
+    assert "subtitles=" in graph
+    assert "force_style='" in graph
+    assert "MarginV=120" in graph
+
+
+def test_focus_analysis_uses_motion_to_shift_crop_toward_subject(tmp_path: Path):
+    pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    settings = Settings(
+        data_dir=tmp_path,
+        output_dir=tmp_path / "output",
+        default_script_provider="template",
+        openai_api_key=None,
+        n8n_publish_webhook_url=None,
+        n8n_publish_status_webhook_url=None,
+        n8n_publish_shared_secret=None,
+        tiktok_uploader_username=None,
+    )
+    clip_service = ClipRemixService(
+        settings,
+        ProjectRepository(tmp_path),
+        ProjectAssetRepository(tmp_path),
+        ProjectSourceRepository(tmp_path),
+        ClipJobRepository(tmp_path),
+        ProviderRegistry(settings).get_script_provider(),
+    )
+
+    frames = []
+    for x in (800, 850, 900):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[180:620, x : x + 180] = 255
+        frames.append(frame)
+
+    focus = clip_service._analyze_focus_from_frames(frames, "speaker_focus")
+
+    assert focus["focus_method"] in {"motion", "saliency"}
+    assert focus["focus_x"] > 0.7
+
+
+def test_ffmpeg_error_summary_omits_banner_noise(tmp_path: Path):
+    settings = Settings(
+        data_dir=tmp_path,
+        output_dir=tmp_path / "output",
+        default_script_provider="template",
+        openai_api_key=None,
+        n8n_publish_webhook_url=None,
+        n8n_publish_status_webhook_url=None,
+        n8n_publish_shared_secret=None,
+        tiktok_uploader_username=None,
+    )
+    clip_service = ClipRemixService(
+        settings,
+        ProjectRepository(tmp_path),
+        ProjectAssetRepository(tmp_path),
+        ProjectSourceRepository(tmp_path),
+        ClipJobRepository(tmp_path),
+        ProviderRegistry(settings).get_script_provider(),
+    )
+
+    summary = clip_service._summarize_ffmpeg_error(
+        "\n".join(
+            [
+                "ffmpeg version N-123 test",
+                "built with Apple clang",
+                "configuration: --enable-everything",
+                "[Parsed_crop_0 @ 0x123] Invalid too big or non positive size for width '0' or height '0'",
+                "[Parsed_crop_0 @ 0x123] Failed to configure input pad on Parsed_crop_0",
+                "Error reinitializing filters!",
+                "Failed to inject frame into filter network: Invalid argument",
+                "Error while processing the decoded data for stream #0:0",
+                "Conversion failed!",
+            ]
+        )
+    )
+
+    assert "ffmpeg version" not in summary
+    assert "configuration:" not in summary
+    assert "Conversion failed!" in summary
+    assert "Invalid argument" in summary
+
+
+def test_candidate_srt_falls_back_to_excerpt_when_transcript_cues_are_missing(tmp_path: Path):
+    settings = Settings(
+        data_dir=tmp_path,
+        output_dir=tmp_path / "output",
+        default_script_provider="template",
+        openai_api_key=None,
+        n8n_publish_webhook_url=None,
+        n8n_publish_status_webhook_url=None,
+        n8n_publish_shared_secret=None,
+        tiktok_uploader_username=None,
+    )
+    clip_service = ClipRemixService(
+        settings,
+        ProjectRepository(tmp_path),
+        ProjectAssetRepository(tmp_path),
+        ProjectSourceRepository(tmp_path),
+        ClipJobRepository(tmp_path),
+        ProviderRegistry(settings).get_script_provider(),
+    )
+    candidate = ClipCandidate(
+        source_id="source_demo",
+        title="Candidate Clip 1",
+        start_seconds=12.0,
+        end_seconds=30.0,
+        transcript_excerpt="This should still burn as a fallback subtitle.",
+        hook_reason="Fallback subtitle.",
+        vertical_strategy="face_focus",
+        subtitle_strategy="clean_subtitles",
+    )
+
+    subtitle_path = clip_service._write_candidate_srt(candidate, [], tmp_path)
+
+    assert subtitle_path is not None
+    text = subtitle_path.read_text(encoding="utf-8")
+    assert "This should still burn as a fallback subtitle." in text
+    assert "00:00:00,000" in text
 
 
 def test_direct_remix_session_accepts_youtube_without_real_file(

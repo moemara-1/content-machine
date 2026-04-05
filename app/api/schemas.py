@@ -45,8 +45,8 @@ class CreateProjectFromBriefRequest(ModelBase):
 
 class RefineProjectBriefRequest(ModelBase):
     master_brief: str | None = None
-    attachment_asset_ids: list[str] = Field(default_factory=list)
-    reference_urls: list[str] = Field(default_factory=list)
+    attachment_asset_ids: list[str] | None = None
+    reference_urls: list[str] | None = None
     note: str | None = None
     regenerate_ideas: bool = False
     initial_idea_count: int = Field(default=4, ge=0, le=12)
@@ -170,6 +170,15 @@ class CreateProjectSourceRequest(ModelBase):
     title: str
     rights_confirmed: bool = False
     asset_id: str | None = None
+    youtube_url: str | None = None
+
+
+class UpdateProjectAssetRequest(ModelBase):
+    label: str = Field(min_length=1, max_length=160)
+
+
+class UpdateProjectSourceRequest(ModelBase):
+    title: str = Field(min_length=1, max_length=200)
     youtube_url: str | None = None
 
 

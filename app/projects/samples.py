@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.models import (
+    AutoAIShortsConfig,
     CanonCharacter,
     CanonEnvironment,
     Character,
@@ -11,6 +12,7 @@ from app.models import (
     ContentMode,
     ContentPlatform,
     ContentProject,
+    CustomShortsConfig,
     ExplainerConfig,
     FormatWrapper,
     FictionalSeriesConfig,
@@ -95,6 +97,22 @@ PIPELINE_BY_MODE = {
         asset_strategy=["avatar base", "wardrobe variants", "host overlays"],
         render_strategy=["single-cam host framing", "b-roll inserts", "subtitle emphasis"],
     ),
+    ContentMode.CUSTOM_SHORTS: build_pipeline_profile(
+        VisualPipelineType.FACELESS_MOTION_GRAPHICS,
+        label="Custom Shorts Lab",
+        description="Flexible short-form pipeline that adapts to the brief instead of forcing a fixed format.",
+        provider_profile="custom_shorts_v1",
+        asset_strategy=["reference boards", "modular scene cards", "caption-safe layouts"],
+        render_strategy=["hook-first openings", "brief-led pacing", "subtitle-safe motion"],
+    ),
+    ContentMode.AUTO_AI_SHORTS: build_pipeline_profile(
+        VisualPipelineType.FACELESS_MOTION_GRAPHICS,
+        label="Auto AI Trend Lab",
+        description="Trend-aware short-form pipeline that turns public signals into publish-ready ideas and drafts.",
+        provider_profile="auto_ai_trend_lab_v1",
+        asset_strategy=["trend boards", "research snapshots", "modular overlays"],
+        render_strategy=["trend scan", "hook compression", "comment-first framing"],
+    ),
     ContentMode.CLIP_REMIX_REACTION: build_pipeline_profile(
         VisualPipelineType.MEME_COMPOSITOR,
         label="Clip Remix Reaction",
@@ -112,6 +130,8 @@ RECIPE_FAMILY_BY_MODE = {
     ContentMode.EXPLAINER_STORYTELLING: RecipeFamily.SERIES_3D,
     ContentMode.MEME_SKETCH: RecipeFamily.MEME_VIDEO,
     ContentMode.HOST_PERSONA_UGC: RecipeFamily.SERIES_3D,
+    ContentMode.CUSTOM_SHORTS: RecipeFamily.CUSTOM_MODE,
+    ContentMode.AUTO_AI_SHORTS: RecipeFamily.AUTO_AI_MODE,
     ContentMode.CLIP_REMIX_REACTION: RecipeFamily.CLIP_REMIX,
 }
 
@@ -600,6 +620,24 @@ def build_generic_project(
         )
         audience = ["UGC-native viewers", "creator-led audiences"]
         brand_rules = ["sound like a person, not a corporate brand", "favor direct address"]
+    elif content_mode == ContentMode.CUSTOM_SHORTS:
+        config = CustomShortsConfig(
+            creative_direction="Flexible original short-form content guided by the master brief.",
+            format_preferences=["story-led", "commentary", "POV", "visual hook"],
+            narration_style="adapt to the creative brief and the chosen topic",
+            source_rules=["keep the hook immediate", "optimize for mobile clarity", "choose the simplest format that sells the idea"],
+        )
+        audience = ["broad short-form viewers", "creator-native audiences", "people who like novel formats"]
+        brand_rules = ["let the brief decide the format", "keep the first second legible", "prefer originality over template mimicry"]
+    elif content_mode == ContentMode.AUTO_AI_SHORTS:
+        config = AutoAIShortsConfig(
+            trend_focus="Internet culture, creator discourse, product chatter, Reddit threads, and breakout news hooks.",
+            research_sources=["reddit", "google_news", "hacker_news"],
+            posting_goal="Research trends, shape them into short-form hooks, and keep the output ready for review plus publishing.",
+            topic_guardrails=["avoid unverifiable claims", "avoid medical, legal, or financial advice", "favor topics with a clear human reaction angle"],
+        )
+        audience = ["trend-hungry short-form viewers", "people who watch commentary and explainers", "creator economy audiences"]
+        brand_rules = ["lead with the trend tension", "make the takeaway obvious fast", "turn research into a clear social hook"]
     else:
         config = ClipRemixConfig(
             source_policy=["use transformatively", "preserve attribution metadata externally"],

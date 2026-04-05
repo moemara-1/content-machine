@@ -25,6 +25,16 @@ def serialize_character(character: Character) -> dict[str, Any]:
 
 
 def build_project_payload(project: ContentProject) -> dict[str, Any]:
+    trend_research = project.recipe_profile.model_defaults.get("trend_research")
+    trend_payload = None
+    if isinstance(trend_research, dict):
+        trend_payload = {
+            "status": trend_research.get("status"),
+            "updated_at": trend_research.get("updated_at"),
+            "queries": trend_research.get("queries"),
+            "summary": trend_research.get("summary"),
+            "signals": trend_research.get("signals", [])[:6],
+        }
     return {
         "name": project.name,
         "feature": project.project_feature.value,
@@ -38,6 +48,7 @@ def build_project_payload(project: ContentProject) -> dict[str, Any]:
         "canon_style_rules": project.canon_pack.style_rules,
         "canon_negative_rules": project.canon_pack.negative_rules,
         "coverage_rules": project.canon_pack.coverage_rules,
+        "trend_research": trend_payload,
     }
 
 
@@ -129,6 +140,47 @@ def build_clip_candidate_selection_prompt(
     return json.dumps(prompt_payload, ensure_ascii=True, indent=2)
 
 
+def build_remix_caption_prompt(
+    project: ContentProject | None,
+    source: Any,
+    candidate: Any,
+    context: dict[str, Any] | None = None,
+) -> str:
+    metadata = getattr(candidate, "metadata", {}) if candidate is not None else {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+    prompt_payload = {
+        "task": "generate_remix_caption",
+        "project": build_project_payload(project) if project is not None else None,
+        "source": {
+            "source_id": getattr(source, "source_id", None),
+            "title": getattr(source, "title", None),
+            "kind": getattr(getattr(source, "kind", None), "value", getattr(source, "kind", None)),
+            "duration_seconds": getattr(source, "duration_seconds", None),
+            "source_url": getattr(source, "source_url", None),
+        },
+        "candidate": {
+            "candidate_id": getattr(candidate, "candidate_id", None),
+            "title": getattr(candidate, "title", None),
+            "hook_reason": getattr(candidate, "hook_reason", None),
+            "transcript_excerpt": getattr(candidate, "transcript_excerpt", None),
+            "start_seconds": getattr(candidate, "start_seconds", None),
+            "end_seconds": getattr(candidate, "end_seconds", None),
+            "vertical_strategy": getattr(candidate, "vertical_strategy", None),
+            "subtitle_strategy": getattr(candidate, "subtitle_strategy", None),
+            "metadata": {
+                "analysis_mode": metadata.get("analysis_mode"),
+                "part_number": metadata.get("part_number"),
+                "caption_strategy": metadata.get("caption_strategy"),
+                "editorial_angle": metadata.get("editorial_angle"),
+                "llm_selected": metadata.get("llm_selected"),
+            },
+        },
+        "context": context or {},
+    }
+    return json.dumps(prompt_payload, ensure_ascii=True, indent=2)
+
+
 def strip_json_fences(text: str) -> str:
     cleaned = text.strip()
     if cleaned.startswith("```"):
@@ -192,6 +244,10 @@ def normalize_episode_packet(
 
 def normalize_publish_caption(parsed: dict[str, Any], *, fallback_caption: str) -> str:
     return _clean_text(parsed.get("caption")) or fallback_caption
+
+
+def normalize_remix_caption(parsed: dict[str, Any], *, fallback_caption: str) -> str:
+    return normalize_publish_caption(parsed, fallback_caption=fallback_caption)
 
 
 def normalize_clip_candidate_selection(
@@ -260,6 +316,44 @@ def deterministic_publish_caption(episode: Episode, caption_override: str | None
     return f"{episode.hook} {episode.cta} {hashtags}".strip()
 
 
+def deterministic_remix_caption(
+    project: ContentProject | None,
+    source: Any,
+    candidate: Any,
+    context: dict[str, Any] | None = None,
+) -> str:
+    context = context or {}
+    caption_override = context.get("caption_override")
+    if isinstance(caption_override, str) and caption_override.strip():
+        return caption_override.strip()
+
+    metadata = getattr(candidate, "metadata", {}) if candidate is not None else {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+    analysis_mode = str(context.get("analysis_mode") or metadata.get("analysis_mode") or "").strip() or "viral_intelligence"
+    part_number = context.get("part_number")
+    if not isinstance(part_number, int):
+        raw_part_number = metadata.get("part_number")
+        part_number = raw_part_number if isinstance(raw_part_number, int) else None
+
+    source_title = _compact_remix_text(getattr(source, "title", "") or "")
+    candidate_title = _compact_remix_text(getattr(candidate, "title", "") or "")
+    hook_reason = _compact_remix_text(getattr(candidate, "hook_reason", "") or "")
+    transcript_excerpt = _compact_remix_text(getattr(candidate, "transcript_excerpt", "") or "")
+    caption_strategy = _compact_remix_text(metadata.get("caption_strategy") or "")
+    editorial_angle = _compact_remix_text(metadata.get("editorial_angle") or "")
+
+    if analysis_mode == "consecutive_parts":
+        opener = f"Part {part_number}" if isinstance(part_number, int) and part_number > 0 else "Next part"
+        if source_title:
+            opener = f"{opener} of {source_title}"
+        tail = transcript_excerpt or candidate_title or hook_reason
+        return _truncate_caption(f"{opener} — {tail}" if tail else opener)
+
+    preferred = caption_strategy or candidate_title or editorial_angle or hook_reason or transcript_excerpt or source_title or (project.name if project else "")
+    return _truncate_caption(preferred)
+
+
 def _clean_string_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -270,6 +364,64 @@ def _clean_text(value: Any) -> str:
     if not isinstance(value, str):
         return ""
     return re.sub(r"\s+", " ", value).strip()
+
+
+def _compact_remix_text(value: Any) -> str:
+    text = _clean_text(value)
+    if not text:
+        return ""
+    text = _remove_repeated_word_runs(text)
+    text = _remove_repeated_phrase_runs(text)
+    text = re.sub(r"\s+([,.!?])", r"\1", text)
+    text = re.sub(r"[|]+", " ", text)
+    return _clean_text(text).strip(" -\u2013\u2014|")
+
+
+def _remove_repeated_word_runs(text: str) -> str:
+    words = text.split()
+    if not words:
+        return text
+    deduped: list[str] = []
+    index = 0
+    while index < len(words):
+        word = words[index]
+        deduped.append(word)
+        next_index = index + 1
+        while next_index < len(words) and words[next_index].lower() == word.lower():
+            next_index += 1
+        index = next_index
+    return " ".join(deduped)
+
+
+def _remove_repeated_phrase_runs(text: str) -> str:
+    words = text.split()
+    if len(words) < 8:
+        return text
+    compacted: list[str] = []
+    index = 0
+    while index < len(words):
+        duplicated = False
+        max_span = min(14, (len(words) - index) // 2)
+        for span in range(max_span, 3, -1):
+            left = [item.lower() for item in words[index : index + span]]
+            right = [item.lower() for item in words[index + span : index + (span * 2)]]
+            if left == right:
+                compacted.extend(words[index : index + span])
+                index += span * 2
+                duplicated = True
+                break
+        if duplicated:
+            continue
+        compacted.append(words[index])
+        index += 1
+    return " ".join(compacted)
+
+
+def _truncate_caption(text: str, limit: int = 220) -> str:
+    cleaned = _compact_remix_text(text)
+    if len(cleaned) <= limit:
+        return cleaned
+    return f"{cleaned[: limit - 1].rstrip()}…"
 
 
 def _coerce_float(value: Any, *, fallback: float) -> float:

@@ -23,6 +23,9 @@ const state = {
   selectedClipJobId: null,
   latestRenderJob: null,
   clipJobRenderInFlightId: null,
+  clipJobAnalyzePending: null,
+  sourceCreatePending: null,
+  publishSelectedOutputIds: [],
 };
 
 const els = {};
@@ -78,6 +81,8 @@ function bindElements() {
     "chooserRemixStudioCard",
     "chooserSeriesCard",
     "chooserMemeCard",
+    "chooserCustomCard",
+    "chooserAutoAiCard",
     "chooserRemixCard",
     "chooserEditorialRemixCard",
     "chooserOutputsLink",
@@ -142,9 +147,13 @@ function bindElements() {
     "assetList",
     "assetCount",
     "createSourceForm",
+    "sourceFormStatus",
     "sourceList",
     "sourceCount",
     "sourceLibrarySection",
+    "inputsRegenerateTitle",
+    "inputsRegenerateNote",
+    "inputsRegenerateButton",
     "generateIdeasForm",
     "ideaList",
     "ideaCount",
@@ -163,6 +172,9 @@ function bindElements() {
     "refreshRenderButton",
     "approvePreviewButton",
     "publishEpisodeForm",
+    "publishOutputChecklist",
+    "selectAllPublishOutputsButton",
+    "clearPublishOutputsButton",
     "publishQueue",
     "tiktokUploaderStatus",
     "startTikTokLoginButton",
@@ -210,6 +222,8 @@ function bindEvents() {
   els.chooserRemixStudioCard.addEventListener("click", () => navigateTo("/remix"));
   els.chooserSeriesCard.addEventListener("click", () => navigateTo("/generative/series-3d"));
   els.chooserMemeCard.addEventListener("click", () => navigateTo("/generative/meme"));
+  els.chooserCustomCard.addEventListener("click", () => navigateTo("/generative/custom"));
+  els.chooserAutoAiCard.addEventListener("click", () => navigateTo("/generative/auto-ai"));
   els.chooserRemixCard.addEventListener("click", () => navigateTo("/remix"));
   els.chooserEditorialRemixCard.addEventListener("click", () => navigateTo("/remix"));
   els.chooserOutputsLink.addEventListener("click", () => navigateTo("/outputs"));
@@ -233,6 +247,9 @@ function bindEvents() {
   els.refineBriefForm.addEventListener("submit", onRefineBrief);
   els.uploadAssetForm.addEventListener("submit", onUploadAsset);
   els.createSourceForm.addEventListener("submit", onCreateSource);
+  els.assetList.addEventListener("click", onAssetListClick);
+  els.sourceList.addEventListener("click", onSourceListClick);
+  els.inputsRegenerateButton.addEventListener("click", onRegenerateFromInputs);
   els.generateIdeasForm.addEventListener("submit", onGenerateIdeas);
   els.createEpisodeForm.addEventListener("submit", onCreateEpisode);
   els.analyzeClipJobForm.addEventListener("submit", onAnalyzeClipSource);
@@ -242,6 +259,10 @@ function bindEvents() {
   els.refreshRenderButton.addEventListener("click", onRefreshRender);
   els.approvePreviewButton.addEventListener("click", onApprovePreview);
   els.publishEpisodeForm.addEventListener("submit", onPublishEpisode);
+  els.publishEpisodeForm.output_id?.addEventListener("change", onPrimaryPublishOutputChange);
+  els.publishOutputChecklist.addEventListener("change", onPublishOutputChecklistChange);
+  els.selectAllPublishOutputsButton.addEventListener("click", onSelectAllPublishOutputs);
+  els.clearPublishOutputsButton.addEventListener("click", onClearPublishOutputs);
   els.publishQueue.addEventListener("click", onPublishQueueClick);
   els.startTikTokLoginButton.addEventListener("click", onStartTikTokUploaderLogin);
   els.refreshTikTokUploaderButton.addEventListener("click", () => loadTikTokUploaderStatus(true));
@@ -296,6 +317,8 @@ function currentRouteConfig() {
     "/generative": { kind: "generative_home", title: "Generative Studio", feature: "generative_studio" },
     "/generative/series-3d": { kind: "series", title: "3D Series", feature: "generative_studio", recipe: "series_3d" },
     "/generative/meme": { kind: "meme", title: "Meme Studio", feature: "generative_studio", recipe: "meme_video" },
+    "/generative/custom": { kind: "custom", title: "Custom Mode", feature: "generative_studio", recipe: "custom_mode" },
+    "/generative/auto-ai": { kind: "auto_ai", title: "Auto AI Mode", feature: "generative_studio", recipe: "auto_ai_mode" },
     "/remix": { kind: "remix", title: "Clip Studio", feature: "clip_remix_studio", recipe: "clip_remix" },
     "/remix/cut": { kind: "remix", title: "Clip Studio", feature: "clip_remix_studio", recipe: "clip_remix" },
     "/remix/editorial": { kind: "remix", title: "Clip Studio", feature: "clip_remix_studio", recipe: "clip_remix" },
@@ -312,7 +335,7 @@ function syncRouteFromLocation() {
 }
 
 function currentRouteUsesProjects() {
-  return ["series", "meme", "remix"].includes(currentRouteConfig().kind);
+  return ["series", "meme", "custom", "auto_ai", "remix"].includes(currentRouteConfig().kind);
 }
 
 function isHomeRoute() {
@@ -350,6 +373,9 @@ function clearSelectedProjectState() {
   state.selectedClipJobId = null;
   state.latestRenderJob = null;
   state.clipJobRenderInFlightId = null;
+  state.clipJobAnalyzePending = null;
+  state.sourceCreatePending = null;
+  state.publishSelectedOutputIds = [];
 }
 
 function navigateTo(path) {
@@ -404,6 +430,10 @@ async function reloadSelectedProject() {
   try {
     stopRenderAutoRefresh();
     stopClipJobAutoRefresh();
+    if (els.sourceFormStatus) {
+      els.sourceFormStatus.textContent = "";
+      els.sourceFormStatus.classList.add("hidden");
+    }
     const projectId = state.selectedProjectId;
     const [
       project,
@@ -436,6 +466,7 @@ async function reloadSelectedProject() {
     state.clipJobs = clipJobsPayload.clip_jobs || [];
     state.renderJobs = renderJobsPayload.render_jobs || [];
     state.publishJobs = publishJobsPayload.publish_jobs || [];
+    state.clipJobAnalyzePending = null;
     state.tiktokUploaderStatus = await safeApi("/api/settings/integrations/tiktok-uploader");
     state.activeWorkspaceSection = defaultWorkspaceSectionForCurrentProject();
 
@@ -473,11 +504,15 @@ function renderProjectList() {
   const titles = {
     series: "Shows",
     meme: "Meme labs",
+    custom: "Custom projects",
+    auto_ai: "Auto AI labs",
     remix: "Clip remix sessions",
   };
   const emptyMessages = {
     series: "No shows yet. Create one from the brief.",
     meme: "No meme labs yet. Create one from the brief.",
+    custom: "No custom projects yet. Start from a custom brief.",
+    auto_ai: "No Auto AI labs yet. Create one to research trends and draft shorts automatically.",
     remix: "No clip remix sessions yet. Drop a long video or YouTube link to create one.",
   };
   els.projectListTitle.textContent = titles[route.kind] || "Workspace items";
@@ -563,6 +598,10 @@ function resetWorkspace() {
   els.projectOutputs.innerHTML = "No videos yet. Generate or remix a clip and it will appear here.";
   els.assetList.innerHTML = "No uploaded assets yet.";
   els.sourceList.innerHTML = "No sources attached yet.";
+  if (els.sourceFormStatus) {
+    els.sourceFormStatus.textContent = "";
+    els.sourceFormStatus.classList.add("hidden");
+  }
   els.ideaList.innerHTML = "No ideas yet.";
   els.episodeList.innerHTML = "No episodes yet.";
   els.clipJobList.innerHTML = "No clip analysis jobs yet.";
@@ -581,6 +620,8 @@ function applyFeatureVisibility() {
   const route = currentRouteConfig();
   const generative = feature === "generative_studio";
   const meme = recipe === "meme_video";
+  const custom = recipe === "custom_mode";
+  const autoAi = recipe === "auto_ai_mode";
   const clipRemix = route.kind === "remix";
 
   els.createSourceForm.classList.toggle("hidden", generative);
@@ -591,21 +632,68 @@ function applyFeatureVisibility() {
   els.inputsNote.textContent = generative
     ? "Use uploads here for character boards, style references, meme templates, and any files that should steer generation."
     : "Bring in uploaded footage or a YouTube source, then approve the cuts you want to turn into short-form outputs.";
+  if (els.inputsRegenerateTitle) {
+    els.inputsRegenerateTitle.textContent = generative ? "Regenerate from current inputs" : "Re-run clip build from current inputs";
+  }
+  if (els.inputsRegenerateNote) {
+    els.inputsRegenerateNote.textContent = generative
+      ? "After adding, editing, or removing assets, regenerate ideas from the current input set so the next drafts reflect what is attached now."
+      : "After changing sources, re-run clip analysis so the next candidates use the current source list and build settings.";
+  }
+  if (els.inputsRegenerateButton) {
+    els.inputsRegenerateButton.textContent = generative
+      ? "Regenerate ideas from current inputs"
+      : "Re-run clip analysis";
+  }
 
-  els.generativeEyebrow.textContent = meme ? "MEME CONCEPTS AND DRAFTS" : "IDEAS AND EPISODES";
-  els.generativeTitle.textContent = meme ? "Concept batches and drafts" : "Episode ideas and drafts";
-  els.generativeNote.textContent = meme
-    ? "Use this workspace to generate concept batches, choose the best format, and create meme drafts."
-    : "Use this workspace to generate episode ideas, choose the best one, and create show episodes.";
-  els.ideaSectionLabel.textContent = meme ? "Concept batches" : "Ideas";
-  els.episodeSectionLabel.textContent = meme ? "Drafts" : "Episodes";
-  els.createEpisodeLabel.textContent = meme ? "Selected concept" : "Selected idea";
-  els.createEpisodeButton.textContent = meme ? "Create draft" : "Create episode";
-  els.renderEyebrow.textContent = meme ? "PROMPT PACKET AND MEME RENDER" : "PROMPT PACKET AND RENDER";
-  els.renderTitle.textContent = meme ? "Review prompts before export" : "Review prompts before spend";
-  els.renderNote.textContent = meme
-    ? "Meme drafts still use prompt review before the app spends on renders, but the prompts stay tighter and format-led."
-    : "The prompt packet is the decision point before real generation spend starts.";
+  if (meme) {
+    els.generativeEyebrow.textContent = "MEME CONCEPTS AND DRAFTS";
+    els.generativeTitle.textContent = "Concept batches and drafts";
+    els.generativeNote.textContent = "Use this workspace to generate concept batches, choose the best format, and create meme drafts.";
+    els.ideaSectionLabel.textContent = "Concept batches";
+    els.episodeSectionLabel.textContent = "Drafts";
+    els.createEpisodeLabel.textContent = "Selected concept";
+    els.createEpisodeButton.textContent = "Create draft";
+    els.renderEyebrow.textContent = "PROMPT PACKET AND MEME RENDER";
+    els.renderTitle.textContent = "Review prompts before export";
+    els.renderNote.textContent =
+      "Meme drafts still use prompt review before the app spends on renders, but the prompts stay tighter and format-led.";
+  } else if (custom) {
+    els.generativeEyebrow.textContent = "CUSTOM IDEAS AND DRAFTS";
+    els.generativeTitle.textContent = "Brief-led ideas and custom drafts";
+    els.generativeNote.textContent = "Use this workspace to turn an open creative brief into original short-form ideas, then draft the best direction.";
+    els.ideaSectionLabel.textContent = "Custom ideas";
+    els.episodeSectionLabel.textContent = "Custom drafts";
+    els.createEpisodeLabel.textContent = "Selected idea";
+    els.createEpisodeButton.textContent = "Create custom draft";
+    els.renderEyebrow.textContent = "PROMPT PACKET AND CUSTOM RENDER";
+    els.renderTitle.textContent = "Review prompts before export";
+    els.renderNote.textContent = "Custom mode still uses prompt review, but the prompts adapt to your brief instead of forcing a canned format.";
+  } else if (autoAi) {
+    els.generativeEyebrow.textContent = "TREND SCAN, IDEAS, AND DRAFTS";
+    els.generativeTitle.textContent = "Research trends, then turn them into drafts";
+    els.generativeNote.textContent =
+      "Each idea refresh uses a SearXNG-backed trend scan across the web, Reddit, news, and creator surfaces before drafting new short-form ideas.";
+    els.ideaSectionLabel.textContent = "Trend-backed ideas";
+    els.episodeSectionLabel.textContent = "Auto AI drafts";
+    els.createEpisodeLabel.textContent = "Selected trend idea";
+    els.createEpisodeButton.textContent = "Create auto draft";
+    els.renderEyebrow.textContent = "PROMPT PACKET AND AUTO AI RENDER";
+    els.renderTitle.textContent = "Review prompts before export";
+    els.renderNote.textContent =
+      "Auto AI mode researches live web signals through SearXNG first, then turns them into short-form drafts that still pass through prompt review before spend.";
+  } else {
+    els.generativeEyebrow.textContent = "IDEAS AND EPISODES";
+    els.generativeTitle.textContent = "Episode ideas and drafts";
+    els.generativeNote.textContent = "Use this workspace to generate episode ideas, choose the best one, and create show episodes.";
+    els.ideaSectionLabel.textContent = "Ideas";
+    els.episodeSectionLabel.textContent = "Episodes";
+    els.createEpisodeLabel.textContent = "Selected idea";
+    els.createEpisodeButton.textContent = "Create episode";
+    els.renderEyebrow.textContent = "PROMPT PACKET AND RENDER";
+    els.renderTitle.textContent = "Review prompts before spend";
+    els.renderNote.textContent = "The prompt packet is the decision point before real generation spend starts.";
+  }
   els.remixEyebrow.textContent = clipRemix ? "CLIP REMIX" : "CLIP REMIX";
   els.remixTitle.textContent = "Analyze long-form source, pick the strongest cuts, export shorts";
   els.remixNote.textContent =
@@ -615,6 +703,10 @@ function applyFeatureVisibility() {
       ? "Refine remix guidance"
       : meme
         ? "Refine meme brief"
+        : custom
+          ? "Refine custom brief"
+          : autoAi
+            ? "Refine auto AI brief"
         : "Refine show brief";
   }
   if (els.refineBriefSubmitButton) {
@@ -622,6 +714,10 @@ function applyFeatureVisibility() {
       ? "Update remix guidance"
       : meme
         ? "Update meme brief"
+        : custom
+          ? "Update custom brief"
+          : autoAi
+            ? "Update auto AI brief"
         : "Update show brief";
   }
 }
@@ -636,7 +732,7 @@ function syncProjectCreationVisibility() {
   const hasProject = Boolean(state.selectedProject);
   const route = currentRouteConfig();
   const showChooser = ["home", "generative_home"].includes(route.kind);
-  const showCreation = !hasProject && ["series", "meme"].includes(route.kind);
+  const showCreation = !hasProject && ["series", "meme", "custom", "auto_ai"].includes(route.kind);
   const showDirectCut = !hasProject && route.kind === "remix";
   if (els.studioIntroPanel) {
     els.studioIntroPanel.classList.toggle("hidden", !showChooser);
@@ -690,21 +786,37 @@ function renderProjectSummary() {
   const referenceUrls = (recipe.reference_urls || []).join("\n");
   const feature = projectFeatureFor(project);
   const remixDefaults = recipe.model_defaults?.clip_remix_defaults || null;
+  const trendResearch = recipe.model_defaults?.trend_research || null;
   const route = currentRouteConfig();
   const summaryLabels = {
     series: { eyebrow: "SELECTED SHOW", title: "Show brief and setup" },
     meme: { eyebrow: "SELECTED MEME LAB", title: "Meme lab brief and setup" },
+    custom: { eyebrow: "SELECTED CUSTOM MODE", title: "Custom brief and setup" },
+    auto_ai: { eyebrow: "SELECTED AUTO AI LAB", title: "Trend scan and setup" },
     remix: { eyebrow: "CLIP REMIX SESSION", title: "Session brief and source strategy" },
   };
   const labels = summaryLabels[route.kind] || { eyebrow: "SELECTED ITEM", title: "Workspace summary" };
   els.overviewEyebrow.textContent = labels.eyebrow;
   els.overviewTitle.textContent = labels.title;
-  els.projectOutputsEyebrow.textContent = route.kind === "series" ? "SHOW OUTPUTS" : route.kind === "meme" ? "MEME OUTPUTS" : "REMIX OUTPUTS";
+  els.projectOutputsEyebrow.textContent =
+    route.kind === "series"
+      ? "SHOW OUTPUTS"
+      : route.kind === "meme"
+        ? "MEME OUTPUTS"
+        : route.kind === "custom"
+          ? "CUSTOM OUTPUTS"
+          : route.kind === "auto_ai"
+            ? "AUTO AI OUTPUTS"
+            : "REMIX OUTPUTS";
   els.projectOutputsTitle.textContent =
     route.kind === "series"
       ? "Finished clips inside this show"
       : route.kind === "meme"
         ? "Draft exports inside this meme lab"
+        : route.kind === "custom"
+          ? "Finished clips inside this custom project"
+          : route.kind === "auto_ai"
+            ? "Finished clips inside this Auto AI lab"
         : "Finished shorts inside this remix session";
   els.projectSummary.innerHTML = `
     <div class="meta-grid">
@@ -714,7 +826,17 @@ function renderProjectSummary() {
       <div class="meta-item"><span>Attachments</span><strong>${attachmentCount}</strong></div>
     </div>
     <div class="data-card">
-      <strong>${route.kind === "remix" ? "Remix brief" : route.kind === "meme" ? "Meme brief" : "Show brief"}</strong>
+      <strong>${
+        route.kind === "remix"
+          ? "Remix brief"
+          : route.kind === "meme"
+            ? "Meme brief"
+            : route.kind === "custom"
+              ? "Custom brief"
+              : route.kind === "auto_ai"
+                ? "Auto AI brief"
+                : "Show brief"
+      }</strong>
       <p>${escapeHtml(recipe.master_brief || "No brief saved yet.")}</p>
     </div>
     <div class="data-card">
@@ -732,6 +854,20 @@ function renderProjectSummary() {
             <p>${escapeHtml(
               `Analysis: ${humanizeClipAnalysisMode(remixDefaults.analysis_mode || "viral_intelligence")} · Framing: ${remixDefaults.framing_mode || "auto"} · Captions: ${remixDefaults.subtitle_preset || "clean"}`
             )}</p>
+          </div>`
+        : ""
+    }
+    ${
+      route.kind === "auto_ai" && trendResearch
+        ? `<div class="data-card">
+            <strong>Trend scan</strong>
+            <p>${escapeHtml(trendResearch.summary || "Trend scan has not produced a usable summary yet.")}</p>
+            <div class="tag-row">
+              ${trendResearch.provider ? `<span class="pill muted">${escapeHtml(String(trendResearch.provider).replaceAll("_", " "))}</span>` : ""}
+              <span class="pill muted">${escapeHtml((trendResearch.status || "unknown").replaceAll("_", " "))}</span>
+              <span class="pill muted">${escapeHtml(String(trendResearch.signal_count || 0))} signals</span>
+              ${Array.isArray(trendResearch.queries) ? trendResearch.queries.slice(0, 3).map((query) => `<span class="pill muted">${escapeHtml(query)}</span>`).join("") : ""}
+            </div>
           </div>`
         : ""
     }
@@ -766,7 +902,7 @@ function collectProjectOutputs() {
           kind: "remix",
           id: output.output_id || `${job.clip_job_id}:${index}`,
           title: output.title || `Clip export ${index + 1}`,
-          subtitle: output.source_title || job.clip_job_id,
+          subtitle: output.caption_preview || output.source_title || job.clip_job_id,
           path: output.path,
           createdAt: job.updated_at || job.created_at || "",
           cost: 0,
@@ -885,6 +1021,14 @@ function renderAssets() {
             <div class="tag-row">
               <span class="pill muted">${escapeHtml(asset.asset_id)}</span>
             </div>
+            <div class="row-actions card-actions">
+              <button class="ghost-button compact-button" type="button" data-action="edit-asset" data-asset-id="${escapeHtml(
+                asset.asset_id
+              )}">Edit label</button>
+              <button class="ghost-button compact-button danger-button" type="button" data-action="delete-asset" data-asset-id="${escapeHtml(
+                asset.asset_id
+              )}">Remove</button>
+            </div>
           </div>
         `
       )
@@ -896,10 +1040,8 @@ function renderAssets() {
 
 function renderSources() {
   els.sourceCount.textContent = String(state.sources.length);
-  if (!state.sources.length) {
-    els.sourceList.innerHTML = `<div class="empty-state">No sources attached yet.</div>`;
-  } else {
-    els.sourceList.innerHTML = state.sources
+  const sourceMarkup = state.sources.length
+    ? state.sources
       .map(
         (source) => `
           <div class="data-card">
@@ -918,11 +1060,31 @@ function renderSources() {
               ${source.duration_seconds ? `<span class="pill muted">${Number(source.duration_seconds).toFixed(1)}s</span>` : ""}
               <span class="pill muted">${escapeHtml(source.source_id)}</span>
             </div>
+            <div class="row-actions card-actions">
+              <button class="ghost-button compact-button" type="button" data-action="edit-source" data-source-id="${escapeHtml(
+                source.source_id
+              )}">Edit</button>
+              <button class="ghost-button compact-button danger-button" type="button" data-action="delete-source" data-source-id="${escapeHtml(
+                source.source_id
+              )}">Remove</button>
+            </div>
           </div>
         `
       )
-      .join("");
-  }
+      .join("")
+    : `<div class="empty-state">No sources attached yet.</div>`;
+  const pendingMarkup = state.sourceCreatePending
+    ? `
+      <div class="data-card pending-card">
+        <div class="item-title">
+          <strong>${escapeHtml(state.sourceCreatePending.title || "Adding source")}</strong>
+          <span class="pill accent">working</span>
+        </div>
+        <p class="media-subtitle">${escapeHtml(state.sourceCreatePending.message)}</p>
+      </div>
+    `
+    : "";
+  els.sourceList.innerHTML = pendingMarkup + sourceMarkup;
 
   populateSelect(els.analyzeClipJobForm.source_id, state.sources, "source_id", "title", "Choose a source");
   const sourceSelect = els.analyzeClipJobForm?.source_id;
@@ -1001,14 +1163,46 @@ function renderEpisodes() {
 }
 
 function renderClipJobs() {
-  els.clipJobCount.textContent = String(state.clipJobs.length);
+  els.clipJobCount.textContent = String(state.clipJobs.length + (state.clipJobAnalyzePending ? 1 : 0));
+  const pendingCard = state.clipJobAnalyzePending
+    ? `
+      <div class="job-card is-active">
+        <div class="item-title">
+          <strong>Analyzing source...</strong>
+          <span class="pill muted">analyzing</span>
+        </div>
+        <div>${escapeHtml(state.clipJobAnalyzePending.sourceTitle || "Preparing source analysis")}</div>
+        <div class="tag-row">
+          <span class="pill muted">${escapeHtml(humanizeClipAnalysisMode(state.clipJobAnalyzePending.analysisMode || "viral_intelligence"))}</span>
+          <span class="pill muted">${escapeHtml(state.clipJobAnalyzePending.subtitlePreset || "clean")} captions</span>
+        </div>
+      </div>
+    `
+    : "";
   if (!state.clipJobs.length) {
-    els.clipJobList.innerHTML = `<div class="empty-state">No clip analysis jobs yet.</div>`;
-    els.clipJobDetails.innerHTML = "Select a clip job to approve candidates and render exports.";
+    if (state.clipJobAnalyzePending) {
+      const pending = state.clipJobAnalyzePending;
+      els.clipJobList.innerHTML = pendingCard;
+      els.clipJobDetails.innerHTML = `
+        <div class="block-head">
+          <span>Clip job review</span>
+          <span class="pill accent">analyzing</span>
+        </div>
+        <div class="data-card">
+          <strong>What is happening now</strong>
+          <p>Analyzing the source and building candidate clips now.</p>
+          <p>The engine is checking transcript cues, picking the best windows, and preparing the review cards for you.</p>
+          <p>Mode: ${escapeHtml(humanizeClipAnalysisMode(pending.analysisMode || "viral_intelligence"))}.</p>
+        </div>
+      `;
+    } else {
+      els.clipJobList.innerHTML = `<div class="empty-state">No clip analysis jobs yet.</div>`;
+      els.clipJobDetails.innerHTML = "Select a clip job to approve candidates and render exports.";
+    }
     return;
   }
 
-  els.clipJobList.innerHTML = state.clipJobs
+  els.clipJobList.innerHTML = pendingCard + state.clipJobs
     .map((job) => {
       const active = job.clip_job_id === state.selectedClipJobId;
       return `
@@ -1052,15 +1246,31 @@ function renderClipJobDetails() {
   const currentCandidate = currentCandidateId
     ? (job.candidates || []).find((candidate) => candidate.candidate_id === currentCandidateId)
     : null;
+  const friendlyError = job.error ? friendlyClipJobError(job) : "";
+  const technicalError = clipJobTechnicalError(job);
   const progressSummary =
     job.state === "rendering"
       ? `Rendering ${completedExports}/${totalExports || "?"} approved exports${currentCandidate ? ` · working on ${decodeHtmlEntities(currentCandidate.title)}` : ""}`
       : job.state === "succeeded"
         ? `Rendered ${job.output_video_paths?.length || 0} exports.`
         : job.state === "failed"
-          ? `Render failed${job.error ? ` · ${job.error}` : ""}`
+          ? `Render failed · ${friendlyError || "The short could not be exported."}`
           : `Approved ${job.approved_candidate_ids?.length || 0} candidate${job.approved_candidate_ids?.length === 1 ? "" : "s"}.`;
   const isConsecutiveMode = job.metadata?.analysis_config?.analysis_mode === "consecutive_parts";
+  const analysisMode = job.metadata?.analysis_config?.analysis_mode || "viral_intelligence";
+  const editorialSelection = job.metadata?.editorial_selection || {};
+  const blockedReason = editorialSelection.blocked_reason || "";
+  const selectionProvider = editorialSelection.selection_provider || "";
+  const selectionSummary =
+    analysisMode === "viral_intelligence"
+      ? blockedReason === "missing_transcript"
+        ? "AI selection blocked because transcript/captions were unavailable."
+        : editorialSelection.ai_ranked
+          ? `AI-ranked candidate selection ran successfully${selectionProvider ? ` via ${selectionProvider}` : ""}.`
+          : "AI ranking was not used; heuristic fallback ordering is shown."
+      : editorialSelection.subtitle_available === false
+        ? "Sequential parts were built without transcript timing, so subtitles will not be burned into the exports."
+        : "Sequential parts were built with transcript timing and subtitle support.";
 
   const candidateCards = (job.candidates || [])
     .map((candidate) => {
@@ -1106,21 +1316,24 @@ function renderClipJobDetails() {
     <div class="data-card">
       <strong>What is happening now</strong>
       <p>${escapeHtml(progressSummary)}</p>
+      <p>${escapeHtml(selectionSummary)}</p>
       ${
         job.state === "rendering"
           ? `<p>This panel refreshes automatically while export rendering is in progress.</p>`
           : ""
       }
+      ${job.error ? `<p>${escapeHtml(friendlyError)}</p>` : ""}
     </div>
     <div class="candidate-actions">
       <button id="approveClipCandidatesButton" class="secondary-button" type="button" ${job.state === "rendering" ? "disabled" : ""}>${isConsecutiveMode ? "Approve selected parts" : "Approve selected candidates"}</button>
-      <button id="renderClipCandidatesButton" class="primary-button" type="button" ${job.state === "rendering" ? "disabled" : ""}>
+      <button id="renderClipCandidatesButton" class="primary-button" type="button" ${(job.state === "rendering" || !(job.approved_candidate_ids || []).length) ? "disabled" : ""}>
         ${job.state === "rendering" ? "Rendering shorts..." : isConsecutiveMode ? "Render approved parts" : "Render approved shorts"}
       </button>
       <button id="refreshClipJobButton" class="ghost-button" type="button">Refresh status</button>
     </div>
-    <div class="stack-list">${candidateCards}</div>
+    <div class="stack-list">${candidateCards || `<p class="empty-state">${analysisMode === "viral_intelligence" && blockedReason === "missing_transcript" ? "No candidates were generated because viral intelligence needs usable transcript cues. Try a source with captions/subtitles or switch to Consecutive parts." : "No candidates generated yet."}</p>`}</div>
     ${outputs ? `<details><summary>Rendered outputs</summary><ul>${outputs}</ul></details>` : ""}
+    ${technicalError ? `<details><summary>Technical error details</summary><pre>${escapeHtml(technicalError)}</pre></details>` : ""}
     <details><summary>Analysis notes</summary><pre>${escapeHtml(JSON.stringify(job.analysis_notes || [], null, 2))}</pre></details>
   `;
 
@@ -1417,6 +1630,9 @@ function syncPublishFormDefaults() {
   }
   const outputs = collectPublishableOutputs();
   const currentValue = form.output_id?.value || "";
+  const selectedSet = new Set(
+    (state.publishSelectedOutputIds || []).filter((id) => outputs.some((output) => output.id === id))
+  );
   populateSelect(form.output_id, outputs, "id", "label", "Choose a finished clip");
   if (currentValue && outputs.some((output) => output.id === currentValue)) {
     form.output_id.value = currentValue;
@@ -1425,6 +1641,10 @@ function syncPublishFormDefaults() {
   } else if (!form.output_id.value && outputs.length) {
     form.output_id.value = outputs[0].id;
   }
+  if (!selectedSet.size && form.output_id?.value) {
+    selectedSet.add(form.output_id.value);
+  }
+  state.publishSelectedOutputIds = Array.from(selectedSet);
   if (!form.dataset.defaultsApplied) {
     form.tiktok_visibility.value = "public";
     form.tiktok_allow_comment.checked = true;
@@ -1435,7 +1655,35 @@ function syncPublishFormDefaults() {
     form.tiktok_ai_label.checked = false;
     form.dataset.defaultsApplied = "1";
   }
+  renderPublishOutputChecklist(outputs);
   populateTikTokAccountSelect();
+}
+
+function renderPublishOutputChecklist(outputs) {
+  if (!els.publishOutputChecklist) {
+    return;
+  }
+  const selectedSet = new Set(state.publishSelectedOutputIds || []);
+  if (!outputs.length) {
+    els.publishOutputChecklist.innerHTML = `<div class="empty-state">No finished clips available yet.</div>`;
+    return;
+  }
+  els.publishOutputChecklist.innerHTML = outputs
+    .map(
+      (output) => `
+        <label class="publish-output-option ${selectedSet.has(output.id) ? "is-selected" : ""}">
+          <input type="checkbox" data-publish-output-id="${escapeHtml(output.id)}" ${selectedSet.has(output.id) ? "checked" : ""} />
+          <span class="publish-output-copy">
+            <span class="publish-output-title">
+              <strong>${escapeHtml(output.title || "Finished clip")}</strong>
+              <span class="pill muted">${escapeHtml(output.kind || "clip")}</span>
+            </span>
+            <span class="media-subtitle">${escapeHtml(output.subtitle || output.path || output.id)}</span>
+          </span>
+        </label>
+      `
+    )
+    .join("");
 }
 
 async function onCreateProjectFromBrief(event) {
@@ -1457,7 +1705,11 @@ async function onCreateProjectFromBrief(event) {
         ? "/api/shows/from-brief"
         : route.kind === "meme"
           ? "/api/meme-labs/from-brief"
-          : "/api/shows/from-brief";
+          : route.kind === "custom"
+            ? "/api/custom-studios/from-brief"
+            : route.kind === "auto_ai"
+              ? "/api/auto-ai-labs/from-brief"
+              : "/api/shows/from-brief";
     const result = await api(endpoint, {
       method: "POST",
       body: JSON.stringify(payload),
@@ -1465,7 +1717,14 @@ async function onCreateProjectFromBrief(event) {
     state.selectedProjectId = result.project.project_id;
     event.currentTarget.reset();
     syncStudioMode();
-    const createdLabel = route.kind === "meme" ? "meme lab" : "show";
+    const createdLabel =
+      route.kind === "meme"
+        ? "meme lab"
+        : route.kind === "custom"
+          ? "custom project"
+          : route.kind === "auto_ai"
+            ? "Auto AI lab"
+            : "show";
     showToast(`Created ${createdLabel}: ${result.project.name}.`);
     await loadProjects();
     syncProjectCreationVisibility();
@@ -1476,24 +1735,68 @@ async function onCreateProjectFromBrief(event) {
 
 async function onCreateDirectCutSession(event) {
   event.preventDefault();
-  const form = new FormData(event.currentTarget);
-  const hasFile = form.get("file") instanceof File && form.get("file").size > 0;
+  const formElement = event.currentTarget;
+  const form = new FormData(formElement);
+  const fileInput = formElement.querySelector('input[name="file"]');
+  const files = Array.from(fileInput?.files || []).filter((file) => file.size > 0);
+  const hasFiles = files.length > 0;
   const hasYoutube = Boolean(String(form.get("youtube_url") || "").trim());
-  if (!hasFile) {
-    form.delete("file");
-  }
-  if (!hasFile && !hasYoutube) {
+  if (!hasFiles && !hasYoutube) {
     showToast("Add a source file or YouTube URL first.", true);
+    return;
+  }
+  if (hasFiles && hasYoutube) {
+    showToast("Use either one YouTube URL or uploaded video files, not both in the same submission.", true);
     return;
   }
   try {
     state.latestRenderJob = null;
-    const result = await api("/api/remix/sessions", {
-      method: "POST",
-      body: form,
-    });
-    state.selectedProjectId = result.session.project_id;
-    showToast("Source session created. Review candidate clips next.");
+    let firstSessionId = null;
+    if (hasYoutube) {
+      form.delete("file");
+      const result = await api("/api/remix/sessions", {
+        method: "POST",
+        body: form,
+      });
+      firstSessionId = result.session.project_id;
+    } else {
+      const baseTitle = String(form.get("title") || "").trim();
+      for (const [index, file] of files.entries()) {
+        const requestForm = new FormData();
+        requestForm.set(
+          "title",
+          baseTitle
+            ? files.length === 1
+              ? baseTitle
+              : `${baseTitle} ${index + 1}`
+            : file.name.replace(/\.[^.]+$/, "")
+        );
+        requestForm.set("file", file);
+        requestForm.set("rights_confirmed", form.get("rights_confirmed") === "on" ? "true" : "false");
+        requestForm.set("preferred_clip_count", String(form.get("preferred_clip_count") || "6"));
+        requestForm.set("analysis_mode", String(form.get("analysis_mode") || "viral_intelligence"));
+        requestForm.set("framing_mode", String(form.get("framing_mode") || "auto"));
+        requestForm.set("subtitle_preset", String(form.get("subtitle_preset") || "clean"));
+        requestForm.set("min_clip_seconds", String(form.get("min_clip_seconds") || "10"));
+        requestForm.set("max_clip_seconds", String(form.get("max_clip_seconds") || "24"));
+        const result = await api("/api/remix/sessions", {
+          method: "POST",
+          body: requestForm,
+        });
+        if (!firstSessionId) {
+          firstSessionId = result.session.project_id;
+        }
+      }
+    }
+    if (firstSessionId) {
+      state.selectedProjectId = firstSessionId;
+    }
+    formElement.reset();
+    showToast(
+      hasFiles && files.length > 1
+        ? `Created ${files.length} source sessions. Review the first one now.`
+        : "Source session created. Review candidate clips next."
+    );
     await loadProjects();
   } catch (error) {
     showToast(error.message, true);
@@ -1523,6 +1826,10 @@ async function onRefineBrief(event) {
     showToast(
       route.kind === "meme"
         ? "Meme brief updated."
+        : route.kind === "custom"
+          ? "Custom brief updated."
+          : route.kind === "auto_ai"
+            ? "Auto AI brief and trend focus updated."
         : route.kind === "remix"
           ? "Remix guidance updated."
           : "Show brief updated."
@@ -1540,14 +1847,33 @@ async function onUploadAsset(event) {
     return;
   }
   const formElement = event.currentTarget;
-  const form = new FormData(formElement);
+  const fileInput = formElement.querySelector('input[name="file"]');
+  const files = Array.from(fileInput?.files || []).filter((file) => file.size > 0);
+  const labelValue = String(new FormData(formElement).get("label") || "").trim();
+  if (!files.length) {
+    showToast("Choose one or more files first.", true);
+    return;
+  }
   try {
-    await api(`/api/projects/${state.selectedProjectId}/assets/upload`, {
-      method: "POST",
-      body: form,
-    });
+    for (const [index, file] of files.entries()) {
+      const form = new FormData();
+      form.set("file", file);
+      const computedLabel =
+        files.length === 1
+          ? labelValue
+          : labelValue
+            ? `${labelValue} ${index + 1}`
+            : "";
+      if (computedLabel) {
+        form.set("label", computedLabel);
+      }
+      await api(`/api/projects/${state.selectedProjectId}/assets/upload`, {
+        method: "POST",
+        body: form,
+      });
+    }
     formElement.reset();
-    showToast("Asset uploaded.");
+    showToast(files.length === 1 ? "Asset uploaded." : `Uploaded ${files.length} assets.`);
     await reloadSelectedProject();
   } catch (error) {
     showToast(error.message, true);
@@ -1560,20 +1886,260 @@ async function onCreateSource(event) {
     showToast("Select a clip remix session first.", true);
     return;
   }
-  const form = new FormData(event.currentTarget);
+  const formElement = event.currentTarget;
+  const form = new FormData(formElement);
+  const submitButton = formElement.querySelector('button[type="submit"]');
+  const previousButtonLabel = submitButton?.textContent || "Add source";
+  const title = String(form.get("title") || "").trim();
+  const youtubeUrl = String(form.get("youtube_url") || "").trim();
+  const assetId = String(form.get("asset_id") || "").trim();
   try {
+    const pendingTitle = title || (youtubeUrl ? "YouTube source" : "Uploaded source");
+    const pendingMessage = youtubeUrl
+      ? "Adding the YouTube source, downloading it, and extracting transcript cues. This can take a bit."
+      : assetId
+        ? "Linking the uploaded asset as a remix source."
+        : "Adding source.";
+    state.sourceCreatePending = {
+      title: pendingTitle,
+      message: pendingMessage,
+    };
+    if (els.sourceFormStatus) {
+      els.sourceFormStatus.textContent = pendingMessage;
+      els.sourceFormStatus.classList.remove("hidden");
+    }
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.textContent = youtubeUrl ? "Adding source..." : "Saving source...";
+    }
+    renderSources();
     await api(`/api/projects/${state.selectedProjectId}/sources`, {
       method: "POST",
       body: JSON.stringify({
         title: form.get("title"),
         rights_confirmed: Boolean(form.get("rights_confirmed")),
-        asset_id: form.get("asset_id") || null,
-        youtube_url: form.get("youtube_url") || null,
+        asset_id: assetId || null,
+        youtube_url: youtubeUrl || null,
       }),
     });
-    event.currentTarget.reset();
+    formElement.reset();
+    state.sourceCreatePending = null;
+    if (els.sourceFormStatus) {
+      els.sourceFormStatus.textContent = "Source added. It is now available in the source list below.";
+      els.sourceFormStatus.classList.remove("hidden");
+    }
     showToast("Source added.");
     await reloadSelectedProject();
+    setWorkspaceSection("inputs");
+  } catch (error) {
+    state.sourceCreatePending = null;
+    if (els.sourceFormStatus) {
+      els.sourceFormStatus.textContent = error.message;
+      els.sourceFormStatus.classList.remove("hidden");
+    }
+    renderSources();
+    showToast(error.message, true);
+  } finally {
+    if (submitButton) {
+      submitButton.disabled = false;
+      submitButton.textContent = previousButtonLabel;
+    }
+  }
+}
+
+async function onAssetListClick(event) {
+  const button = event.target.closest("button[data-action]");
+  if (!button || !state.selectedProjectId) {
+    return;
+  }
+  const assetId = String(button.dataset.assetId || "");
+  const asset = state.assets.find((item) => item.asset_id === assetId);
+  if (!asset) {
+    showToast("That asset is no longer available.", true);
+    return;
+  }
+
+  try {
+    if (button.dataset.action === "edit-asset") {
+      const nextLabel = window.prompt("Update the asset label.", asset.label || "");
+      if (nextLabel === null) {
+        return;
+      }
+      const label = nextLabel.trim();
+      if (!label) {
+        showToast("Asset label cannot be empty.", true);
+        return;
+      }
+      await api(`/api/projects/${state.selectedProjectId}/assets/${assetId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ label }),
+      });
+      showToast("Asset label updated.");
+      await reloadSelectedProject();
+      setWorkspaceSection("inputs");
+      return;
+    }
+
+    if (button.dataset.action === "delete-asset") {
+      const confirmed = window.confirm(
+        `Remove "${asset.label}" from this item? Any linked sources and remix jobs created from it will also be removed.`
+      );
+      if (!confirmed) {
+        return;
+      }
+      const result = await api(`/api/projects/${state.selectedProjectId}/assets/${assetId}`, {
+        method: "DELETE",
+      });
+      const removedSources = result?.removed_source_ids?.length || 0;
+      showToast(
+        removedSources
+          ? `Removed asset and ${removedSources} linked source${removedSources === 1 ? "" : "s"}.`
+          : "Asset removed."
+      );
+      await reloadSelectedProject();
+      setWorkspaceSection("inputs");
+    }
+  } catch (error) {
+    showToast(error.message, true);
+  }
+}
+
+async function onSourceListClick(event) {
+  const button = event.target.closest("button[data-action]");
+  if (!button || !state.selectedProjectId) {
+    return;
+  }
+  const sourceId = String(button.dataset.sourceId || "");
+  const source = state.sources.find((item) => item.source_id === sourceId);
+  if (!source) {
+    showToast("That source is no longer available.", true);
+    return;
+  }
+
+  try {
+    if (button.dataset.action === "edit-source") {
+      const nextTitle = window.prompt("Update the source title.", source.title || "");
+      if (nextTitle === null) {
+        return;
+      }
+      const title = nextTitle.trim();
+      if (!title) {
+        showToast("Source title cannot be empty.", true);
+        return;
+      }
+      const payload = { title };
+      if (source.kind === "youtube_url") {
+        const nextUrl = window.prompt("Update the YouTube URL for this source.", source.source_url || "");
+        if (nextUrl === null) {
+          return;
+        }
+        payload.youtube_url = nextUrl.trim();
+      }
+      await api(`/api/projects/${state.selectedProjectId}/sources/${sourceId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      showToast(source.kind === "youtube_url" ? "Source updated and re-ingested." : "Source title updated.");
+      await reloadSelectedProject();
+      setWorkspaceSection("inputs");
+      return;
+    }
+
+    if (button.dataset.action === "delete-source") {
+      const confirmed = window.confirm(
+        `Remove "${source.title}" from this item? Any clip analysis jobs built from it will also be removed.`
+      );
+      if (!confirmed) {
+        return;
+      }
+      const result = await api(`/api/projects/${state.selectedProjectId}/sources/${sourceId}`, {
+        method: "DELETE",
+      });
+      const removedJobs = result?.removed_clip_job_ids?.length || 0;
+      showToast(
+        removedJobs
+          ? `Source removed and ${removedJobs} linked clip job${removedJobs === 1 ? "" : "s"} cleared.`
+          : "Source removed."
+      );
+      await reloadSelectedProject();
+      setWorkspaceSection("inputs");
+    }
+  } catch (error) {
+    showToast(error.message, true);
+  }
+}
+
+async function onRegenerateFromInputs() {
+  if (!state.selectedProjectId || !state.selectedProject) {
+    showToast("Select an item first.", true);
+    return;
+  }
+  const feature = currentFeatureContext();
+  if (feature === "clip_remix_studio") {
+    const form = new FormData(els.analyzeClipJobForm);
+    const sourceId = String(form.get("source_id") || "").trim() || state.sources[0]?.source_id || "";
+    if (!sourceId) {
+      showToast("Add or choose a source first.", true);
+      return;
+    }
+    try {
+      const sourceTitle = state.sources.find((source) => source.source_id === sourceId)?.title || "Selected source";
+      const analysisMode = String(form.get("analysis_mode") || "viral_intelligence");
+      const subtitlePreset = String(form.get("subtitle_preset") || "clean");
+      state.activeWorkspaceSection = "build";
+      state.clipJobAnalyzePending = {
+        sourceId,
+        sourceTitle,
+        analysisMode,
+        subtitlePreset,
+      };
+      renderClipJobs();
+      const job = await api(`/api/projects/${state.selectedProjectId}/clip-jobs/analyze`, {
+        method: "POST",
+        body: JSON.stringify({
+          source_id: sourceId,
+          preferred_clip_count: Number(form.get("preferred_clip_count") || 6),
+          analysis_mode: analysisMode,
+          framing_mode: form.get("framing_mode") || "auto",
+          subtitle_preset: subtitlePreset,
+          min_clip_seconds: Number(form.get("min_clip_seconds") || 10),
+          max_clip_seconds: Number(form.get("max_clip_seconds") || 24),
+        }),
+      });
+      state.clipJobAnalyzePending = null;
+      state.selectedClipJobId = job.clip_job_id;
+      showToast("Clip analysis regenerated from the current inputs.");
+      await reloadSelectedProject();
+      setWorkspaceSection("build");
+      return;
+    } catch (error) {
+      state.clipJobAnalyzePending = null;
+      renderClipJobs();
+      showToast(error.message, true);
+      return;
+    }
+  }
+
+  const brief = String(state.recipe?.master_brief || "").trim();
+  if (!brief) {
+    showToast("Add a brief before regenerating from inputs.", true);
+    return;
+  }
+  try {
+    await api(`/api/projects/${state.selectedProjectId}/briefs/refine`, {
+      method: "POST",
+      body: JSON.stringify({
+        master_brief: state.recipe?.master_brief || "",
+        reference_urls: state.recipe?.reference_urls || [],
+        attachment_asset_ids: state.assets.map((asset) => asset.asset_id),
+        note: "Regenerated from Inputs tab.",
+        regenerate_ideas: true,
+        initial_idea_count: Number(els.generateIdeasForm?.count?.value || 4),
+      }),
+    });
+    showToast("Ideas regenerated from the current inputs.");
+    await reloadSelectedProject();
+    setWorkspaceSection("build");
   } catch (error) {
     showToast(error.message, true);
   }
@@ -1582,7 +2148,7 @@ async function onCreateSource(event) {
 async function onGenerateIdeas(event) {
   event.preventDefault();
   if (!state.selectedProjectId) {
-    showToast("Select a show or meme lab first.", true);
+    showToast("Select a generative project first.", true);
     return;
   }
   const form = new FormData(event.currentTarget);
@@ -1591,7 +2157,14 @@ async function onGenerateIdeas(event) {
       method: "POST",
       body: JSON.stringify({ count: Number(form.get("count") || 4) }),
     });
-    showToast("Ideas generated.");
+    const route = currentRouteConfig();
+    showToast(
+      route.kind === "auto_ai"
+        ? "Trend scan refreshed and ideas generated."
+        : route.kind === "custom"
+          ? "Custom ideas generated."
+          : "Ideas generated."
+    );
     await reloadSelectedProject();
   } catch (error) {
     showToast(error.message, true);
@@ -1601,7 +2174,7 @@ async function onGenerateIdeas(event) {
 async function onCreateEpisode(event) {
   event.preventDefault();
   if (!state.selectedProjectId) {
-    showToast("Select a show or meme lab first.", true);
+    showToast("Select a generative project first.", true);
     return;
   }
   const form = new FormData(event.currentTarget);
@@ -1621,7 +2194,15 @@ async function onCreateEpisode(event) {
       }),
     });
     state.selectedEpisodeId = result.episode_id;
-    showToast(route.kind === "meme" ? "Draft created." : "Episode created.");
+    showToast(
+      route.kind === "meme"
+        ? "Draft created."
+        : route.kind === "custom"
+          ? "Custom draft created."
+          : route.kind === "auto_ai"
+            ? "Auto AI draft created."
+            : "Episode created."
+    );
     await reloadSelectedProject();
   } catch (error) {
     showToast(error.message, true);
@@ -1634,30 +2215,60 @@ async function onAnalyzeClipSource(event) {
     showToast("Select a clip remix session first.", true);
     return;
   }
+  if (state.clipJobAnalyzePending) {
+    showToast("Source analysis is already running.", true);
+    return;
+  }
   const form = new FormData(event.currentTarget);
   const selectedSourceId = String(form.get("source_id") || "").trim() || state.sources[0]?.source_id || "";
   if (!selectedSourceId) {
     showToast("Add or choose a source first.", true);
     return;
   }
+  const sourceTitle = state.sources.find((source) => source.source_id === selectedSourceId)?.title || "Selected source";
+  const analysisMode = String(form.get("analysis_mode") || "viral_intelligence");
+  const subtitlePreset = String(form.get("subtitle_preset") || "clean");
+  const submitButton = event.currentTarget.querySelector('button[type="submit"]');
+  const previousButtonLabel = submitButton?.textContent || "Analyze source";
   try {
+    state.activeWorkspaceSection = "build";
+    state.clipJobAnalyzePending = {
+      sourceId: selectedSourceId,
+      sourceTitle,
+      analysisMode,
+      subtitlePreset,
+    };
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.textContent = "Analyzing...";
+    }
+    renderClipJobs();
+    await new Promise((resolve) => window.requestAnimationFrame(() => window.setTimeout(resolve, 0)));
     const job = await api(`/api/projects/${state.selectedProjectId}/clip-jobs/analyze`, {
       method: "POST",
       body: JSON.stringify({
         source_id: selectedSourceId,
         preferred_clip_count: Number(form.get("preferred_clip_count") || 5),
-        analysis_mode: form.get("analysis_mode") || "viral_intelligence",
+        analysis_mode: analysisMode,
         framing_mode: form.get("framing_mode") || "auto",
-        subtitle_preset: form.get("subtitle_preset") || "clean",
+        subtitle_preset: subtitlePreset,
         min_clip_seconds: Number(form.get("min_clip_seconds") || 10),
         max_clip_seconds: Number(form.get("max_clip_seconds") || 24),
       }),
     });
+    state.clipJobAnalyzePending = null;
     state.selectedClipJobId = job.clip_job_id;
     showToast("Clip analysis completed.");
     await reloadSelectedProject();
   } catch (error) {
+    state.clipJobAnalyzePending = null;
+    renderClipJobs();
     showToast(error.message, true);
+  } finally {
+    if (submitButton) {
+      submitButton.disabled = false;
+      submitButton.textContent = previousButtonLabel;
+    }
   }
 }
 
@@ -1788,6 +2399,13 @@ async function onOpenAIConnection() {
     const source = humanizeIntegrationSource(integration.source);
     showToast(`OpenAI is already connected via ${source}.`, false);
     return;
+  }
+
+  if (integration?.codex_chatgpt_provider_available) {
+    showToast(
+      "Codex is already signed in with ChatGPT, so the app can use the local Codex bridge without an OpenAI API key. Add a local OpenAI key only if you want the direct API fallback too.",
+      false
+    );
   }
 
   const apiKey = window.prompt("Paste your OpenAI API key for local use in this app.");
@@ -1986,35 +2604,46 @@ async function onApprovePreview() {
 async function onPublishEpisode(event) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
-  const outputId = String(form.get("output_id") || "").trim() || collectPublishableOutputs()[0]?.id || "";
-  if (!outputId) {
+  const outputIds = selectedPublishOutputIds();
+  if (!outputIds.length) {
     showToast("Choose a finished clip first.", true);
     return;
   }
   try {
-    const job = await api(`/api/projects/${state.selectedProjectId}/outputs/publish`, {
-      method: "POST",
-      body: JSON.stringify({
-        output_id: outputId,
-        caption_override: form.get("caption_override") || null,
-        schedule_at: toUtcIsoFromLocalDateTime(String(form.get("schedule_at_local") || "").trim()),
-        tiktok_account_alias: selectedTikTokAccountAlias() || null,
-        tiktok_visibility: form.get("tiktok_visibility") || "public",
-        tiktok_allow_comment: form.get("tiktok_allow_comment") === "on",
-        tiktok_allow_duet: form.get("tiktok_allow_duet") === "on",
-        tiktok_allow_stitch: form.get("tiktok_allow_stitch") === "on",
-        tiktok_brand_organic: form.get("tiktok_brand_organic") === "on",
-        tiktok_branded_content: form.get("tiktok_branded_content") === "on",
-        tiktok_ai_label: form.get("tiktok_ai_label") === "on",
-        tiktok_proxy: form.get("tiktok_proxy") || null,
-      }),
-    });
+    const payload = {
+      caption_override: form.get("caption_override") || null,
+      schedule_at: toUtcIsoFromLocalDateTime(String(form.get("schedule_at_local") || "").trim()),
+      tiktok_account_alias: selectedTikTokAccountAlias() || null,
+      tiktok_visibility: form.get("tiktok_visibility") || "public",
+      tiktok_allow_comment: form.get("tiktok_allow_comment") === "on",
+      tiktok_allow_duet: form.get("tiktok_allow_duet") === "on",
+      tiktok_allow_stitch: form.get("tiktok_allow_stitch") === "on",
+      tiktok_brand_organic: form.get("tiktok_brand_organic") === "on",
+      tiktok_branded_content: form.get("tiktok_branded_content") === "on",
+      tiktok_ai_label: form.get("tiktok_ai_label") === "on",
+      tiktok_proxy: form.get("tiktok_proxy") || null,
+    };
+    const jobs = [];
+    for (const outputId of outputIds) {
+      const job = await api(`/api/projects/${state.selectedProjectId}/outputs/publish`, {
+        method: "POST",
+        body: JSON.stringify({
+          output_id: outputId,
+          ...payload,
+        }),
+      });
+      jobs.push(job);
+    }
+    const blockedLogin = jobs.some((job) => job?.metadata?.status === "uploader_login_required");
+    const invalidOptions = jobs.some((job) => job?.metadata?.status === "uploader_invalid_options");
     showToast(
-      job?.metadata?.status === "uploader_login_required"
+      blockedLogin
         ? "Publish is blocked until you log into TikTok in the uploader."
-        : job?.metadata?.status === "uploader_invalid_options"
+        : invalidOptions
           ? "TikTok rejected those publish options. Check schedule and visibility."
-        : "Publish job queued."
+          : jobs.length === 1
+            ? "Publish job queued."
+            : `Queued ${jobs.length} TikTok publish jobs.`
     );
     await reloadSelectedProject();
     await loadTikTokUploaderStatus();
@@ -2022,6 +2651,64 @@ async function onPublishEpisode(event) {
   } catch (error) {
     showToast(error.message, true);
   }
+}
+
+function onPublishOutputChecklistChange(event) {
+  const checkbox = event.target.closest("[data-publish-output-id]");
+  if (!checkbox) {
+    return;
+  }
+  const outputId = String(checkbox.getAttribute("data-publish-output-id") || "").trim();
+  if (!outputId) {
+    return;
+  }
+  const selected = new Set(state.publishSelectedOutputIds || []);
+  if (checkbox.checked) {
+    selected.add(outputId);
+  } else {
+    selected.delete(outputId);
+  }
+  state.publishSelectedOutputIds = Array.from(selected);
+  if (els.publishEpisodeForm?.output_id && checkbox.checked) {
+    els.publishEpisodeForm.output_id.value = outputId;
+  }
+  renderPublishOutputChecklist(collectPublishableOutputs());
+}
+
+function onSelectAllPublishOutputs() {
+  const outputs = collectPublishableOutputs();
+  state.publishSelectedOutputIds = outputs.map((output) => output.id);
+  if (els.publishEpisodeForm?.output_id && outputs.length) {
+    els.publishEpisodeForm.output_id.value = outputs[0].id;
+  }
+  renderPublishOutputChecklist(outputs);
+}
+
+function onClearPublishOutputs() {
+  state.publishSelectedOutputIds = [];
+  renderPublishOutputChecklist(collectPublishableOutputs());
+}
+
+function selectedPublishOutputIds() {
+  const outputs = collectPublishableOutputs();
+  const selected = (state.publishSelectedOutputIds || []).filter((id) => outputs.some((output) => output.id === id));
+  if (selected.length) {
+    return selected;
+  }
+  const form = els.publishEpisodeForm;
+  const single = String(form?.output_id?.value || "").trim() || outputs[0]?.id || "";
+  return single ? [single] : [];
+}
+
+function onPrimaryPublishOutputChange(event) {
+  const outputId = String(event.target?.value || "").trim();
+  if (!outputId) {
+    return;
+  }
+  const selected = new Set(state.publishSelectedOutputIds || []);
+  selected.add(outputId);
+  state.publishSelectedOutputIds = Array.from(selected);
+  renderPublishOutputChecklist(collectPublishableOutputs());
 }
 
 async function onPublishQueueClick(event) {
@@ -2086,6 +2773,10 @@ async function onDeleteProject() {
   const noun =
     route.kind === "meme"
       ? "meme lab"
+      : route.kind === "custom"
+        ? "custom project"
+        : route.kind === "auto_ai"
+          ? "Auto AI lab"
       : route.kind === "remix"
         ? "clip remix session"
         : "show";
@@ -2128,21 +2819,29 @@ function syncStudioMode() {
   const feature = currentFeatureContext();
   const recipe = currentRecipeContext();
   const meme = recipe === "meme_video";
+  const custom = recipe === "custom_mode";
+  const autoAi = recipe === "auto_ai_mode";
 
   els.projectFeatureInput.value = feature;
   els.openHomeView.classList.toggle("is-active", route.kind === "home");
-  els.openGenerativeStudio.classList.toggle("is-active", ["generative_home", "series", "meme"].includes(route.kind));
+  els.openGenerativeStudio.classList.toggle("is-active", ["generative_home", "series", "meme", "custom", "auto_ai"].includes(route.kind));
   els.openRemixStudio.classList.toggle("is-active", route.kind === "remix");
 
   els.chooserGenerativeCard.classList.toggle("hidden", route.kind !== "home");
   els.chooserRemixStudioCard.classList.toggle("hidden", route.kind !== "home");
   els.chooserSeriesCard.classList.toggle("hidden", route.kind !== "generative_home");
   els.chooserMemeCard.classList.toggle("hidden", route.kind !== "generative_home");
+  els.chooserCustomCard.classList.toggle("hidden", route.kind !== "generative_home");
+  els.chooserAutoAiCard.classList.toggle("hidden", route.kind !== "generative_home");
   els.chooserRemixCard.classList.add("hidden");
   els.chooserEditorialRemixCard.classList.add("hidden");
 
   els.recipeFieldLabel.textContent = "Generative format";
-  els.recipeFamilySelect.value = normalizeGenerativeRecipe(els.recipeFamilySelect.value);
+  if (route.recipe) {
+    els.recipeFamilySelect.value = route.recipe;
+  } else {
+    els.recipeFamilySelect.value = normalizeGenerativeRecipe(els.recipeFamilySelect.value);
+  }
   els.recipeFamilySelect.disabled = true;
   els.recipeFieldWrapper.classList.add("hidden");
   els.clipRemixSetupFields.classList.add("hidden");
@@ -2163,10 +2862,28 @@ function syncStudioMode() {
     els.masterBriefLabel.textContent = "Meme brief";
     els.referenceUrlsLabel.textContent = "Reference URLs";
     els.createBriefSubmitButton.textContent = "Create meme lab";
+  } else if (route.kind === "custom") {
+    els.briefEyebrow.textContent = "CUSTOM MODE SETUP";
+    els.briefTitle.textContent = "Create a fully custom content project";
+    els.briefNote.textContent =
+      "Describe exactly what you want to make, the format you want to explore, and the tone or references you want the engine to follow.";
+    els.briefNameLabel.textContent = "Project name";
+    els.masterBriefLabel.textContent = "Custom brief";
+    els.referenceUrlsLabel.textContent = "Reference and inspiration URLs";
+    els.createBriefSubmitButton.textContent = "Create custom project";
+  } else if (route.kind === "auto_ai") {
+    els.briefEyebrow.textContent = "AUTO AI MODE SETUP";
+    els.briefTitle.textContent = "Create an Auto AI trend lab";
+    els.briefNote.textContent =
+      "Set the topic focus and guardrails, then the engine will scan public trend signals, turn them into ideas, and keep drafts ready for review plus publishing.";
+    els.briefNameLabel.textContent = "Auto AI lab name";
+    els.masterBriefLabel.textContent = "Auto AI brief";
+    els.referenceUrlsLabel.textContent = "Topics, communities, or seed URLs";
+    els.createBriefSubmitButton.textContent = "Create Auto AI lab";
   } else if (route.kind === "generative_home") {
     els.studioEyebrow.textContent = "GENERATIVE";
     els.studioTitle.textContent = "What kind of generative content do you want to make?";
-    els.studioNote.textContent = "Choose the format, then go into its own flow.";
+    els.studioNote.textContent = "Choose the pipeline that matches how much structure or autonomy you want.";
   } else if (route.kind === "remix") {
     els.studioEyebrow.textContent = "CLIP STUDIO";
     els.studioTitle.textContent = "Turn long-form content into viral-ready short clips";
@@ -2243,15 +2960,22 @@ function renderOpenAIConnectionButton() {
   const integration = state.openaiIntegration;
   const connected = Boolean(integration?.connected);
   const source = integration?.source || "none";
+  const codexBridgeAvailable = Boolean(integration?.codex_chatgpt_provider_available);
+  const hasGeneratedKey = Boolean(integration?.codex_chatgpt_generated_api_key);
   els.settingsOpenAiButton.classList.toggle("is-connected", connected);
   if (connected) {
     els.settingsOpenAiButton.textContent = integration?.can_disconnect_locally ? "Disconnect local OpenAI key" : "OpenAI available";
     els.settingsOpenAiStatus.textContent =
       `OpenAI text generation is available via ${humanizeIntegrationSource(source)} using ${integration?.model || "the configured model"}. It acts as the fallback if Gemini is not connected.`;
+  } else if (codexBridgeAvailable) {
+    els.settingsOpenAiButton.textContent = "Add local OpenAI API key";
+    els.settingsOpenAiStatus.textContent = hasGeneratedKey
+      ? "Codex is signed in with ChatGPT and this machine has a generated OpenAI platform key, but the app is currently using the Codex bridge instead of the direct API path."
+      : "Codex is signed in with ChatGPT, so the app can use the local Codex bridge for AI text without an OpenAI API key. This machine does not currently have a generated OpenAI platform key for direct API fallback.";
   } else {
     els.settingsOpenAiButton.textContent = "Connect OpenAI";
     els.settingsOpenAiStatus.textContent =
-      "No OpenAI key is connected yet. Use the button below if you want an API-key fallback when Gemini OAuth is unavailable.";
+      "No OpenAI key is connected yet, and no local Codex ChatGPT bridge is available. Use the button below if you want an API-key fallback when Gemini OAuth is unavailable.";
   }
 }
 
@@ -2418,6 +3142,8 @@ function humanizeRecipeFamily(value) {
     series_3d: "3D Series",
     clip_remix: "Clip Remix",
     meme_video: "Meme Studio",
+    custom_mode: "Custom Mode",
+    auto_ai_mode: "Auto AI Mode",
   };
   return labels[value] || value || "Unknown";
 }
@@ -2469,6 +3195,43 @@ function formatClipRange(startSeconds, endSeconds) {
   return `${formatDuration(startSeconds)} -> ${formatDuration(endSeconds)}`;
 }
 
+function friendlyClipJobError(job) {
+  const rawError = String(job?.error || "").trim();
+  if (!rawError) {
+    return "The export renderer failed before the short could be written.";
+  }
+  const lower = rawError.toLowerCase();
+  if (lower.includes("transcript") && lower.includes("could not run")) {
+    return "AI clip selection could not run because this source did not have usable transcript cues.";
+  }
+  if (
+    lower.includes("parsed_crop") ||
+    lower.includes("error reinitializing filters") ||
+    lower.includes("failed to inject frame into filter network") ||
+    lower.includes("invalid argument")
+  ) {
+    return "The vertical reframing step failed while exporting this short. The clip could not be cropped cleanly into portrait format.";
+  }
+  if (
+    lower.includes("subtitles=") ||
+    lower.includes("subtitle file") ||
+    (lower.includes("subtit") && lower.includes("no such file"))
+  ) {
+    return "The exporter failed while burning subtitles into the short.";
+  }
+  if (lower.includes("no such file or directory")) {
+    return "The exporter could not find one of the files it needed for this short.";
+  }
+  if (lower.includes("permission denied")) {
+    return "The exporter was blocked from writing the finished short to disk.";
+  }
+  return "The renderer hit a media-processing error while building this short.";
+}
+
+function clipJobTechnicalError(job) {
+  return String(job?.metadata?.ffmpeg_error_tail || job?.error || "").trim();
+}
+
 function clipJobCardSummary(job) {
   const isConsecutiveMode = job.metadata?.analysis_config?.analysis_mode === "consecutive_parts";
   const unitLabel = isConsecutiveMode ? "part" : "candidate";
@@ -2482,7 +3245,7 @@ function clipJobCardSummary(job) {
     return `Rendered ${job.output_video_paths?.length || 0} export${job.output_video_paths?.length === 1 ? "" : "s"}.`;
   }
   if (job.state === "failed") {
-    return job.error ? `Render failed: ${job.error}` : "Render failed.";
+    return `Render failed: ${friendlyClipJobError(job)}`;
   }
   if (approvedCount) {
     return `Approved ${approvedCount} ${unitLabel}${approvedCount === 1 ? "" : "s"} for render.`;
@@ -2502,6 +3265,12 @@ function workspaceEyebrowForRoute(kind, feature) {
   }
   if (kind === "meme") {
     return "MEME STUDIO";
+  }
+  if (kind === "custom") {
+    return "CUSTOM MODE";
+  }
+  if (kind === "auto_ai") {
+    return "AUTO AI MODE";
   }
   if (kind === "outputs") {
     return "OUTPUTS LIBRARY";
@@ -2525,6 +3294,12 @@ function newItemLabelForRoute(kind) {
   if (kind === "meme") {
     return "New meme lab";
   }
+  if (kind === "custom") {
+    return "New custom project";
+  }
+  if (kind === "auto_ai") {
+    return "New Auto AI lab";
+  }
   if (kind === "remix") {
     return "New remix session";
   }
@@ -2534,6 +3309,12 @@ function newItemLabelForRoute(kind) {
 function deleteLabelForRoute(kind) {
   if (kind === "meme") {
     return "Delete meme lab";
+  }
+  if (kind === "custom") {
+    return "Delete custom project";
+  }
+  if (kind === "auto_ai") {
+    return "Delete Auto AI lab";
   }
   if (kind === "remix") {
     return "Delete remix session";
@@ -2557,6 +3338,12 @@ function matchesRouteProject(project) {
   }
   if (route.kind === "meme") {
     return recipe === "meme_video";
+  }
+  if (route.kind === "custom") {
+    return recipe === "custom_mode";
+  }
+  if (route.kind === "auto_ai") {
+    return recipe === "auto_ai_mode";
   }
   if (route.kind === "remix") {
     return projectFeatureFor(project) === "clip_remix_studio";

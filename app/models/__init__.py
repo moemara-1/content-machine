@@ -41,11 +41,13 @@ from app.models.episode import DialogueLine, Episode, EpisodeBeat, EpisodeIdea, 
 from app.models.experiments import ExperimentConfig, ExperimentDimension, ExperimentResult
 from app.models.jobs import ProviderTask, PublishJob, RenderJob
 from app.models.project import (
+    AutoAIShortsConfig,
     CanonCharacter,
     CanonEnvironment,
     ClipRemixConfig,
     CommentaryConfig,
     ContentProject,
+    CustomShortsConfig,
     ExplainerConfig,
     FictionalSeriesConfig,
     HostPersonaConfig,
@@ -72,6 +74,7 @@ from app.models.show import Character, CharacterRelationship, FormatWrapper, Sho
 
 __all__ = [
     "AnimationPreset",
+    "AutoAIShortsConfig",
     "AssetBundle",
     "AssetBundleType",
     "AssetOrigin",
@@ -90,6 +93,7 @@ __all__ = [
     "ContentPlatform",
     "ContentProject",
     "ConflictType",
+    "CustomShortsConfig",
     "DialogueLine",
     "DurationBand",
     "Episode",

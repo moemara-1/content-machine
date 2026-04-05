@@ -6,7 +6,7 @@ from typing import Any
 from app.models.episode import Episode, EpisodeIdea
 from app.models.jobs import PublishJob
 from app.models.project import ContentProject
-from app.providers.ai_text_common import deterministic_publish_caption
+from app.providers.ai_text_common import deterministic_publish_caption, deterministic_remix_caption
 from app.models.show import Character
 
 
@@ -38,6 +38,15 @@ class ScriptGenerationProvider(ABC):
         if not isinstance(caption_override, str):
             caption_override = None
         return deterministic_publish_caption(episode, caption_override)
+
+    def generate_remix_caption(
+        self,
+        project: ContentProject | None,
+        source: Any,
+        candidate: Any,
+        context: dict[str, Any] | None = None,
+    ) -> str:
+        return deterministic_remix_caption(project, source, candidate, context)
 
     def select_viral_clip_candidates(
         self,

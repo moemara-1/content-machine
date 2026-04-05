@@ -438,6 +438,10 @@ label,
   flex-wrap: wrap;
 }
 
+.card-actions {
+  margin-top: 8px;
+}
+
 .ghost-button,
 .secondary-button,
 .primary-button {
@@ -447,6 +451,20 @@ label,
   background: rgba(255, 255, 255, 0.55);
   cursor: pointer;
   text-decoration: none;
+}
+
+.compact-button {
+  padding: 0.45rem 0.78rem;
+  font-size: 0.86rem;
+}
+
+.form-status {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.pending-card {
+  border-style: dashed;
 }
 
 .primary-button {
@@ -685,6 +703,55 @@ label,
 
 #publishEpisodeForm textarea {
   min-height: 7rem;
+}
+
+.publish-output-picker {
+  display: grid;
+  gap: 10px;
+}
+
+.publish-output-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.publish-output-checklist {
+  display: grid;
+  gap: 10px;
+}
+
+.publish-output-option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: start;
+  padding: 12px 14px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.62);
+}
+
+.publish-output-option.is-selected {
+  border-color: color-mix(in oklab, var(--accent) 42%, var(--line));
+  background: color-mix(in oklab, var(--accent) 8%, rgba(255, 255, 255, 0.72));
+}
+
+.publish-output-option input {
+  margin-top: 2px;
+}
+
+.publish-output-copy {
+  display: grid;
+  gap: 6px;
+}
+
+.publish-output-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 label {

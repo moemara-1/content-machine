@@ -54,6 +54,8 @@ def operator_console():
 
 @app.get("/generative/series-3d")
 @app.get("/generative/meme")
+@app.get("/generative/custom")
+@app.get("/generative/auto-ai")
 @app.get("/remix/cut")
 @app.get("/remix/editorial")
 @app.get("/outputs")

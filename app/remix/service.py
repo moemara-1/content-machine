@@ -6,6 +6,7 @@ import mimetypes
 import re
 import shutil
 import subprocess
+import statistics
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -22,8 +23,9 @@ from app.models.remix import (
     ProjectSource,
     ProjectSourceKind,
 )
+from app.providers.ai_text_common import deterministic_remix_caption
 from app.providers.base import ScriptGenerationProvider
-from app.providers.local_media import probe_media_duration
+from app.providers.local_media import probe_media_dimensions, probe_media_duration
 from app.storage.repositories import ClipJobRepository, ProjectAssetRepository, ProjectRepository, ProjectSourceRepository
 
 try:
@@ -32,6 +34,16 @@ try:
     HAS_YT_DLP = True
 except ImportError:  # pragma: no cover
     HAS_YT_DLP = False
+
+try:  # pragma: no cover - optional runtime dependency
+    import cv2
+    import numpy as np
+
+    HAS_CV2 = True
+except ImportError:  # pragma: no cover
+    cv2 = None
+    np = None
+    HAS_CV2 = False
 
 
 class ClipRemixService:
@@ -78,6 +90,51 @@ class ClipRemixService:
 
     def list_project_assets(self, project_id: str) -> list[ProjectAsset]:
         return [asset for asset in self.asset_repository.list() if asset.project_id == project_id]
+
+    def update_project_asset(
+        self,
+        *,
+        project_id: str,
+        asset_id: str,
+        label: str,
+    ) -> ProjectAsset:
+        asset = self.asset_repository.get(asset_id)
+        if not asset or asset.project_id != project_id:
+            raise ValueError("Uploaded asset not found for project.")
+        normalized_label = str(label or "").strip()
+        if not normalized_label:
+            raise ValueError("Asset label is required.")
+        asset.label = normalized_label
+        return self.asset_repository.save(asset)
+
+    def delete_project_asset(self, *, project_id: str, asset_id: str) -> dict[str, Any]:
+        asset = self.asset_repository.get(asset_id)
+        if not asset or asset.project_id != project_id:
+            raise ValueError("Uploaded asset not found for project.")
+
+        removed_source_ids: list[str] = []
+        removed_clip_job_ids: list[str] = []
+        removed_output_paths: list[str] = []
+        linked_sources = [source for source in self.list_project_sources(project_id) if source.asset_id == asset_id]
+        for source in linked_sources:
+            deleted = self.delete_project_source(
+                project_id=project_id,
+                source_id=source.source_id,
+                preserve_uploaded_asset_file=True,
+            )
+            removed_source_ids.extend(deleted["removed_source_ids"])
+            removed_clip_job_ids.extend(deleted["removed_clip_job_ids"])
+            removed_output_paths.extend(deleted["removed_output_paths"])
+
+        self._safe_remove_managed_path(asset.path)
+        self.asset_repository.delete(asset_id)
+        return {
+            "deleted": True,
+            "asset_id": asset_id,
+            "removed_source_ids": removed_source_ids,
+            "removed_clip_job_ids": removed_clip_job_ids,
+            "removed_output_paths": removed_output_paths,
+        }
 
     def create_source(
         self,
@@ -136,6 +193,82 @@ class ClipRemixService:
 
     def list_project_sources(self, project_id: str) -> list[ProjectSource]:
         return [source for source in self.source_repository.list() if source.project_id == project_id]
+
+    def update_project_source(
+        self,
+        *,
+        project_id: str,
+        source_id: str,
+        title: str,
+        youtube_url: str | None = None,
+    ) -> ProjectSource:
+        source = self.source_repository.get(source_id)
+        if not source or source.project_id != project_id:
+            raise ValueError("Source clip not found for project.")
+
+        normalized_title = str(title or "").strip()
+        if not normalized_title:
+            raise ValueError("Source title is required.")
+        source.title = normalized_title
+
+        if source.kind == ProjectSourceKind.YOUTUBE_URL:
+            if youtube_url is not None:
+                normalized_url = str(youtube_url or "").strip()
+                if not normalized_url:
+                    raise ValueError("YouTube URL is required for this source.")
+                if not self._is_allowed_youtube_url(normalized_url):
+                    raise ValueError("Only explicit YouTube URLs are allowed in v1.")
+                if normalized_url != (source.source_url or "").strip():
+                    if not HAS_YT_DLP:
+                        raise ValueError("yt-dlp is not available for YouTube ingestion.")
+                    cleanup = self._delete_clip_jobs_for_source(source.source_id)
+                    self._remove_youtube_source_files(source)
+                    source.source_url = normalized_url
+                    source.local_media_path = None
+                    source.transcript_path = None
+                    source.transcript_text = None
+                    source.duration_seconds = None
+                    downloaded = self._download_youtube_source(source)
+                    source.local_media_path = downloaded.get("media_path")
+                    source.transcript_path = downloaded.get("transcript_path")
+                    source.transcript_text = downloaded.get("transcript_text")
+                    source.duration_seconds = (
+                        probe_media_duration(source.local_media_path) if source.local_media_path else None
+                    )
+                    source.metadata = {
+                        **source.metadata,
+                        **downloaded,
+                        "linked_clip_jobs_reset": bool(cleanup["removed_clip_job_ids"]),
+                    }
+        elif youtube_url:
+            raise ValueError("This source is linked to an uploaded asset. Remove it and add a new source to change media.")
+
+        return self.source_repository.save(source)
+
+    def delete_project_source(
+        self,
+        *,
+        project_id: str,
+        source_id: str,
+        preserve_uploaded_asset_file: bool = False,
+    ) -> dict[str, Any]:
+        source = self.source_repository.get(source_id)
+        if not source or source.project_id != project_id:
+            raise ValueError("Source clip not found for project.")
+
+        cleanup = self._delete_clip_jobs_for_source(source_id)
+        if source.kind == ProjectSourceKind.YOUTUBE_URL:
+            self._remove_youtube_source_files(source)
+        elif not preserve_uploaded_asset_file and source.local_media_path and not source.asset_id:
+            self._safe_remove_managed_path(source.local_media_path)
+
+        self.source_repository.delete(source_id)
+        return {
+            "deleted": True,
+            "removed_source_ids": [source_id],
+            "removed_clip_job_ids": cleanup["removed_clip_job_ids"],
+            "removed_output_paths": cleanup["removed_output_paths"],
+        }
 
     def analyze_source(
         self,
@@ -221,6 +354,21 @@ class ClipRemixService:
                     "candidate_pool_size": len(candidates),
                     "selection_provider": None,
                 }
+                if not cues:
+                    candidates = []
+                    message = (
+                        "Viral intelligence could not run because no usable transcript cues were found for this source. "
+                        "Use a source with captions/subtitles, attach a transcript, or switch to consecutive parts."
+                    )
+                    job.error = message
+                    editorial_notes = [message]
+                    editorial_metadata = {
+                        "ai_ranked": False,
+                        "candidate_pool_size": 0,
+                        "selection_provider": None,
+                        "blocked_reason": "missing_transcript",
+                        "transcript_required": True,
+                    }
         elif analysis_mode == "consecutive_parts":
             candidates = self._build_consecutive_part_candidates(
                 source=source,
@@ -239,7 +387,12 @@ class ClipRemixService:
                 "candidate_pool_size": len(candidates),
                 "selection_provider": None,
                 "selection_strategy": "consecutive_parts",
+                "subtitle_available": bool(cues),
             }
+            if not cues:
+                editorial_notes.append(
+                    "Transcript cues were unavailable, so these parts were split sequentially and will render without burned subtitles."
+                )
         else:
             candidates = (
                 self._build_transcript_candidates(
@@ -313,6 +466,8 @@ class ClipRemixService:
         output_dir = self.settings.output_dir / "clip_exports" / job.project_id / clip_job_id
         output_dir.mkdir(parents=True, exist_ok=True)
         cues = self._load_transcript_cues(source.transcript_path, source.transcript_text)
+        source_dimensions = probe_media_dimensions(source.local_media_path)
+        project = self.project_repository.get(job.project_id)
         rendered_paths: list[str] = []
         approved_candidates = [candidate for candidate in job.candidates if candidate.candidate_id in job.approved_candidate_ids]
         total_exports = len(approved_candidates)
@@ -336,7 +491,38 @@ class ClipRemixService:
                 subtitle_path = None
                 if cues:
                     subtitle_path = self._write_candidate_srt(candidate, cues, output_dir)
-                filter_complex = self._build_vertical_filter_graph(candidate, subtitle_path)
+                elif candidate.transcript_excerpt:
+                    subtitle_path = self._write_candidate_srt(candidate, [], output_dir)
+                focus_meta = self._analyze_candidate_focus(source.local_media_path, candidate)
+                if focus_meta:
+                    candidate.metadata.update(focus_meta)
+                filter_complex = self._build_vertical_filter_graph(
+                    candidate,
+                    subtitle_path,
+                    source_dimensions=source_dimensions,
+                    focus_meta=focus_meta,
+                )
+                analysis_mode = str(
+                    candidate.metadata.get("analysis_mode")
+                    or job.metadata.get("analysis_config", {}).get("analysis_mode")
+                    or "viral_intelligence"
+                ).strip()
+                part_number = candidate.metadata.get("part_number")
+                if analysis_mode == "consecutive_parts":
+                    if not isinstance(part_number, int) or part_number <= 0:
+                        part_number = index
+                else:
+                    part_number = None
+                caption_context = {
+                    "analysis_mode": analysis_mode,
+                    "part_number": part_number,
+                    "caption_seed": candidate.metadata.get("caption_strategy") or candidate.transcript_excerpt or candidate.hook_reason,
+                    "use_case": "output_preview",
+                }
+                try:
+                    caption_preview = self.script_provider.generate_remix_caption(project, source, candidate, caption_context)
+                except Exception:
+                    caption_preview = deterministic_remix_caption(project, source, candidate, caption_context)
                 job.metadata["render_progress"] = {
                     "total_exports": total_exports,
                     "completed_exports": len(rendered_paths),
@@ -350,10 +536,10 @@ class ClipRemixService:
                     [
                         ffmpeg_path,
                         "-y",
-                        "-i",
-                        str(source.local_media_path),
                         "-ss",
                         f"{candidate.start_seconds:.2f}",
+                        "-i",
+                        str(source.local_media_path),
                         "-t",
                         f"{max(candidate.end_seconds - candidate.start_seconds, 1.0):.2f}",
                         "-filter_complex",
@@ -372,6 +558,7 @@ class ClipRemixService:
                         "aac",
                         "-movflags",
                         "+faststart",
+                        "-shortest",
                         str(output_path),
                     ],
                     check=True,
@@ -388,11 +575,16 @@ class ClipRemixService:
                         "path": str(output_path),
                         "source_id": source.source_id,
                         "source_title": source.title,
-                        "part_number": index,
+                        "part_number": part_number,
                         "start_seconds": candidate.start_seconds,
                         "end_seconds": candidate.end_seconds,
+                        "analysis_mode": analysis_mode,
                         "subtitle_strategy": candidate.subtitle_strategy,
                         "vertical_strategy": candidate.vertical_strategy,
+                        "caption_preview": caption_preview,
+                        "transcript_excerpt": candidate.transcript_excerpt,
+                        "focus_method": focus_meta.get("focus_method"),
+                        "focus_confidence": focus_meta.get("focus_confidence"),
                     }
                 )
                 job.metadata["rendered_outputs"] = list(rendered_outputs)
@@ -409,7 +601,8 @@ class ClipRemixService:
             job.output_video_paths = rendered_paths
             job.status = JobStatus.FAILED
             job.state = ClipJobState.FAILED
-            job.error = (exc.stderr or exc.stdout or str(exc)).strip()[:1000]
+            job.error = self._summarize_ffmpeg_error(exc.stderr or exc.stdout or str(exc))
+            job.metadata["ffmpeg_error_tail"] = (exc.stderr or exc.stdout or str(exc)).strip()[-4000:]
             job.analysis_notes.append("Clip export render failed.")
             return self.clip_job_repository.save(job)
 
@@ -426,21 +619,215 @@ class ClipRemixService:
         job.analysis_notes.append(f"Rendered {len(rendered_paths)} vertical clips.")
         return self.clip_job_repository.save(job)
 
-    def _build_vertical_filter_graph(self, candidate: ClipCandidate, subtitle_path: Path | None) -> str:
+    def _build_vertical_filter_graph(
+        self,
+        candidate: ClipCandidate,
+        subtitle_path: Path | None,
+        *,
+        source_dimensions: tuple[int, int] | None = None,
+        focus_meta: dict[str, Any] | None = None,
+    ) -> str:
         width = self.settings.render_width
         height = self.settings.render_height
-        overlay_y = self._vertical_overlay_y(candidate.vertical_strategy, height)
+        portrait_ratio = width / height
+        crop_width_expr = f"if(gte(iw/ih,{portrait_ratio:.6f}),ih*{portrait_ratio:.6f},iw)"
+        crop_height_expr = f"if(gte(iw/ih,{portrait_ratio:.6f}),ih,iw/{portrait_ratio:.6f})"
+        crop_x_expr = self._vertical_crop_x(candidate.vertical_strategy, focus_meta)
+        crop_y_expr = self._vertical_crop_y(candidate.vertical_strategy, focus_meta)
+        if source_dimensions:
+            source_width, source_height = source_dimensions
+            if source_width > 0 and source_height > 0 and (source_width / source_height) < portrait_ratio:
+                crop_y_expr = self._vertical_crop_y(candidate.vertical_strategy, focus_meta)
         graph_parts = [
-            "[0:v]split=2[bgsrc][fgsrc]",
-            f"[bgsrc]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},boxblur=28:10[bg]",
-            f"[fgsrc]scale={width}:{height}:force_original_aspect_ratio=decrease[fg]",
-            f"[bg][fg]overlay=(W-w)/2:{overlay_y}[base]",
+            "[0:v]"
+            "setpts=PTS-STARTPTS,"
+            f"crop=w='{crop_width_expr}':h='{crop_height_expr}':x='{crop_x_expr}':y='{crop_y_expr}',"
+            f"scale={width}:{height}:flags=lanczos,setsar=1[base]"
         ]
         if subtitle_path:
-            graph_parts.append(f"[base]subtitles={self._ffmpeg_escape(subtitle_path)}[vout]")
+            graph_parts.append(
+                f"[base]subtitles={self._ffmpeg_escape(subtitle_path)}:force_style='{self._subtitle_force_style(candidate.subtitle_strategy)}'[vout]"
+            )
         else:
             graph_parts.append("[base]null[vout]")
         return ";".join(graph_parts)
+
+    def _analyze_candidate_focus(self, source_path: str | None, candidate: ClipCandidate) -> dict[str, Any]:
+        if not source_path or not HAS_CV2:
+            return {}
+        frame_samples = self._sample_candidate_frames(source_path, candidate)
+        if not frame_samples:
+            return {}
+        return self._analyze_focus_from_frames(frame_samples, candidate.vertical_strategy)
+
+    def _sample_candidate_frames(
+        self,
+        source_path: str,
+        candidate: ClipCandidate,
+        sample_count: int = 5,
+    ) -> list[Any]:
+        if not HAS_CV2:
+            return []
+        capture = cv2.VideoCapture(str(source_path))
+        if not capture.isOpened():
+            return []
+        duration = max(candidate.end_seconds - candidate.start_seconds, 0.5)
+        usable_samples = max(sample_count, 3)
+        padding = min(max(duration * 0.08, 0.1), 0.75)
+        start = candidate.start_seconds + padding
+        end = max(start, candidate.end_seconds - padding)
+        if end <= start:
+            times = [candidate.start_seconds + (duration * 0.5)]
+        else:
+            times = [
+                start + ((end - start) * index / max(usable_samples - 1, 1))
+                for index in range(usable_samples)
+            ]
+        frames: list[Any] = []
+        try:
+            for timestamp in times:
+                capture.set(cv2.CAP_PROP_POS_MSEC, max(timestamp, 0.0) * 1000.0)
+                ok, frame = capture.read()
+                if ok and frame is not None:
+                    frames.append(frame)
+        finally:
+            capture.release()
+        return frames
+
+    def _analyze_focus_from_frames(self, frames: list[Any], vertical_strategy: str) -> dict[str, Any]:
+        if not HAS_CV2 or not frames:
+            return {}
+        observations: list[dict[str, Any]] = []
+        previous_gray = None
+        for frame in frames:
+            observation = self._detect_frame_focus(frame, previous_gray, vertical_strategy)
+            if observation:
+                observations.append(observation)
+            previous_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        if not observations:
+            return {}
+        prioritized = [item for item in observations if item.get("method") == "face"]
+        if not prioritized:
+            prioritized = [item for item in observations if item.get("method") == "motion"]
+        if not prioritized:
+            prioritized = observations
+        total_weight = sum(float(item["weight"]) for item in prioritized) or float(len(prioritized))
+        focus_x = sum(float(item["x"]) * float(item["weight"]) for item in prioritized) / total_weight
+        focus_y = sum(float(item["y"]) * float(item["weight"]) for item in prioritized) / total_weight
+        methods = [str(item["method"]) for item in prioritized if item.get("method")]
+        method = statistics.mode(methods) if methods else "default"
+        confidence = min(1.0, total_weight / max(len(observations) * 2500.0, 1.0))
+        return {
+            "focus_x": round(float(min(max(focus_x, 0.0), 1.0)), 4),
+            "focus_y": round(float(min(max(focus_y, 0.0), 1.0)), 4),
+            "focus_method": method,
+            "focus_confidence": round(float(confidence), 3),
+        }
+
+    def _detect_frame_focus(
+        self,
+        frame: Any,
+        previous_gray: Any | None,
+        vertical_strategy: str,
+    ) -> dict[str, Any] | None:
+        if not HAS_CV2 or frame is None:
+            return None
+        height, width = frame.shape[:2]
+        if width <= 0 or height <= 0:
+            return None
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        faces = self._detect_faces(gray, width, height)
+        if faces:
+            face_ratios = [float(w * h) / float(max(width * height, 1)) for _, _, w, h in faces]
+            largest_face_ratio = max(face_ratios) if face_ratios else 0.0
+            crowd_like = len(faces) >= 5 and largest_face_ratio < 0.015
+            if not crowd_like and largest_face_ratio >= 0.004:
+                minimum_ratio = max(largest_face_ratio * 0.35, 0.004)
+                filtered_faces = []
+                for x, y, w, h in faces:
+                    ratio = float(w * h) / float(max(width * height, 1))
+                    if ratio >= minimum_ratio:
+                        filtered_faces.append((x, y, w, h))
+                faces = filtered_faces or faces
+
+                total_area = 0.0
+                center_x = 0.0
+                center_y = 0.0
+                for x, y, w, h in faces:
+                    area = float(w * h)
+                    lower_bias = 1.35 if (y + (h / 2.0)) / height >= 0.28 else 0.6
+                    weighted_area = area * lower_bias
+                    total_area += weighted_area
+                    center_x += (x + (w / 2.0)) * weighted_area
+                    center_y += (y + (h / 2.0)) * weighted_area
+                if total_area > 0:
+                    return {
+                        "x": center_x / total_area / width,
+                        "y": center_y / total_area / height,
+                        "weight": total_area,
+                        "method": "face",
+                    }
+
+        if previous_gray is not None:
+            motion = cv2.absdiff(gray, previous_gray)
+            _, threshold = cv2.threshold(motion, 24, 255, cv2.THRESH_BINARY)
+            threshold = cv2.GaussianBlur(threshold, (5, 5), 0)
+            threshold = cv2.dilate(threshold, None, iterations=2)
+            contours, _ = cv2.findContours(threshold, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            motion_contours = [cv2.boundingRect(contour) for contour in contours if cv2.contourArea(contour) >= (width * height * 0.008)]
+            if motion_contours:
+                total_area = 0.0
+                center_x = 0.0
+                center_y = 0.0
+                for x, y, w, h in motion_contours:
+                    area = float(w * h)
+                    total_area += area
+                    center_x += (x + (w / 2.0)) * area
+                    center_y += (y + (h / 2.0)) * area
+                if total_area > 0:
+                    return {
+                        "x": center_x / total_area / width,
+                        "y": center_y / total_area / height,
+                        "weight": total_area,
+                        "method": "motion",
+                    }
+
+        gradient_x = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+        gradient_y = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+        magnitude = cv2.magnitude(gradient_x, gradient_y)
+        total = float(magnitude.sum())
+        if total <= 0:
+            return {
+                "x": 0.5,
+                "y": self._default_focus_y(vertical_strategy),
+                "weight": 1.0,
+                "method": "default",
+            }
+        xs = np.linspace(0.0, 1.0, width, endpoint=False, dtype=np.float32) + (0.5 / width)
+        ys = np.linspace(0.0, 1.0, height, endpoint=False, dtype=np.float32) + (0.5 / height)
+        focus_x = float((magnitude.sum(axis=0) * xs).sum() / total)
+        focus_y = float((magnitude.sum(axis=1) * ys).sum() / total)
+        return {
+            "x": focus_x,
+            "y": focus_y,
+            "weight": max(total / 255.0, 1.0),
+            "method": "saliency",
+        }
+
+    def _detect_faces(self, gray: Any, width: int, height: int) -> list[tuple[int, int, int, int]]:
+        if not HAS_CV2:
+            return []
+        cascade_path = getattr(cv2.data, "haarcascades", "")
+        classifier = cv2.CascadeClassifier(str(Path(cascade_path) / "haarcascade_frontalface_default.xml"))
+        if classifier.empty():
+            return []
+        faces = classifier.detectMultiScale(
+            gray,
+            scaleFactor=1.1,
+            minNeighbors=4,
+            minSize=(max(32, width // 12), max(32, height // 12)),
+        )
+        return [tuple(map(int, face)) for face in faces] if faces is not None else []
 
     def _download_youtube_source(self, source: ProjectSource) -> dict[str, Any]:
         if not source.source_url:
@@ -474,6 +861,68 @@ class ClipRemixService:
             "channel": info.get("channel"),
             "webpage_url": info.get("webpage_url"),
         }
+
+    def _delete_clip_jobs_for_source(self, source_id: str) -> dict[str, list[str]]:
+        removed_clip_job_ids: list[str] = []
+        removed_output_paths: list[str] = []
+        for job in self.clip_job_repository.list():
+            if job.source_id != source_id:
+                continue
+            seen_paths: set[str] = set()
+            for path in job.output_video_paths:
+                if isinstance(path, str) and path not in seen_paths:
+                    seen_paths.add(path)
+                    self._safe_remove_managed_path(path)
+                    removed_output_paths.append(path)
+            rendered_outputs = job.metadata.get("rendered_outputs", []) if isinstance(job.metadata, dict) else []
+            for output in rendered_outputs:
+                if not isinstance(output, dict):
+                    continue
+                path = output.get("path")
+                if isinstance(path, str) and path not in seen_paths:
+                    seen_paths.add(path)
+                    self._safe_remove_managed_path(path)
+                    removed_output_paths.append(path)
+            clip_dir = self.settings.output_dir / "clip_exports" / job.project_id / job.clip_job_id
+            self._safe_remove_managed_path(clip_dir)
+            self.clip_job_repository.delete(job.clip_job_id)
+            removed_clip_job_ids.append(job.clip_job_id)
+        return {
+            "removed_clip_job_ids": removed_clip_job_ids,
+            "removed_output_paths": removed_output_paths,
+        }
+
+    def _remove_youtube_source_files(self, source: ProjectSource) -> None:
+        source_dir = self.settings.data_dir / "sources" / "youtube" / source.source_id
+        if source_dir.exists():
+            self._safe_remove_managed_path(source_dir)
+            return
+        self._safe_remove_managed_path(source.local_media_path)
+        self._safe_remove_managed_path(source.transcript_path)
+
+    def _safe_remove_managed_path(self, path_value: str | Path | None) -> None:
+        if not path_value:
+            return
+        candidate = Path(path_value)
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            return
+        managed_roots = [
+            self.settings.data_dir / "uploads",
+            self.settings.data_dir / "sources",
+            self.settings.output_dir,
+        ]
+        for root in managed_roots:
+            try:
+                resolved.relative_to(root.resolve())
+            except ValueError:
+                continue
+            if resolved.is_dir():
+                shutil.rmtree(resolved, ignore_errors=True)
+            elif resolved.exists():
+                resolved.unlink(missing_ok=True)
+            return
 
     def _load_transcript_cues(self, transcript_path: str | None, transcript_text: str | None) -> list[dict[str, Any]]:
         if transcript_path:
@@ -942,16 +1391,23 @@ class ClipRemixService:
             for cue in cues
             if cue["end"] >= candidate.start_seconds and cue["start"] <= candidate.end_seconds
         ]
-        if not relevant:
+        if not relevant and not candidate.transcript_excerpt:
             return None
         subtitle_path = output_dir / f"{candidate.candidate_id}.srt"
         lines: list[str] = []
         subtitle_index = 1
-        for cue in relevant:
-            start = max(cue["start"] - candidate.start_seconds, 0.0)
-            end = max(min(cue["end"], candidate.end_seconds) - candidate.start_seconds, start + 0.3)
+        subtitle_cues = relevant or [
+            {
+                "start": candidate.start_seconds,
+                "end": candidate.end_seconds,
+                "text": candidate.transcript_excerpt,
+            }
+        ]
+        for cue in subtitle_cues:
+            start = max(float(cue["start"]) - candidate.start_seconds, 0.0)
+            end = max(min(float(cue["end"]), candidate.end_seconds) - candidate.start_seconds, start + 0.3)
             entries = self._subtitle_entries_for_cue(
-                text=cue["text"],
+                text=str(cue["text"] or ""),
                 start_seconds=start,
                 end_seconds=end,
                 subtitle_strategy=candidate.subtitle_strategy,
@@ -1044,14 +1500,52 @@ class ClipRemixService:
             return "speaker_focus"
         if analysis_mode == "story_beats":
             return "face_focus"
-        return "center_crop"
+        return "face_focus"
 
-    def _vertical_overlay_y(self, vertical_strategy: str, frame_height: int) -> str:
+    def _vertical_crop_x(self, vertical_strategy: str, focus_meta: dict[str, Any] | None = None) -> str:
+        focus_x = 0.5
+        if focus_meta and focus_meta.get("focus_x") is not None:
+            try:
+                focus_x = float(focus_meta["focus_x"])
+            except (TypeError, ValueError):
+                focus_x = 0.5
+        return f"if(gte(iw/ih,ow/oh),max(0,min(iw-ow,iw*{focus_x:.6f}-ow/2)),0)"
+
+    def _vertical_crop_y(self, vertical_strategy: str, focus_meta: dict[str, Any] | None = None) -> str:
+        focus_y = self._default_focus_y(vertical_strategy)
+        if focus_meta and focus_meta.get("focus_y") is not None:
+            try:
+                focus_y = float(focus_meta["focus_y"])
+            except (TypeError, ValueError):
+                focus_y = self._default_focus_y(vertical_strategy)
+        return f"if(gte(iw/ih,ow/oh),0,max(0,min(ih-oh,ih*{focus_y:.6f}-oh/2)))"
+
+    def _default_focus_y(self, vertical_strategy: str) -> float:
         if vertical_strategy == "face_focus":
-            return "((H-h)*0.12)"
+            return 0.22
         if vertical_strategy == "speaker_focus":
-            return "((H-h)*0.18)"
-        return "(H-h)/2"
+            return 0.34
+        return 0.5
+
+    def _summarize_ffmpeg_error(self, raw_error: str) -> str:
+        text = (raw_error or "").strip()
+        if not text:
+            return "FFmpeg export failed."
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        filtered = [
+            line
+            for line in lines
+            if not line.startswith("ffmpeg version")
+            and not line.startswith("built with ")
+            and not line.startswith("configuration:")
+            and not line.startswith("lib")
+            and "Copyright" not in line
+        ]
+        if not filtered:
+            return text[:500]
+        tail = filtered[-6:]
+        summary = " | ".join(tail)
+        return summary[:700]
 
     def _resolve_subtitle_strategy(self, subtitle_preset: str) -> str:
         mapping = {
@@ -1060,6 +1554,14 @@ class ClipRemixService:
             "karaoke": "karaoke_subtitles",
         }
         return mapping[subtitle_preset]
+
+    def _subtitle_force_style(self, subtitle_strategy: str) -> str:
+        style_map = {
+            "clean_subtitles": "FontName=Arial,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H7F000000,BorderStyle=4,Outline=1,Shadow=0,MarginV=120,Alignment=2",
+            "hook_caption": "FontName=Arial,FontSize=24,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H99000000,BorderStyle=4,Outline=1,Shadow=0,MarginV=140,Alignment=2",
+            "karaoke_subtitles": "FontName=Arial,FontSize=22,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H7F000000,BorderStyle=4,Outline=1,Shadow=0,MarginV=120,Alignment=2",
+        }
+        return style_map.get(subtitle_strategy, style_map["clean_subtitles"])
 
     def _signal_tokens(self, transcript_excerpt: str) -> list[str]:
         lowered = transcript_excerpt.lower()

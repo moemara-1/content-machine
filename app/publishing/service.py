@@ -8,6 +8,7 @@ from app.models.episode import Episode
 from app.models.jobs import PublishJob
 from app.models.project import ContentProject
 from app.models.remix import ClipCandidate, ClipJob, ProjectSource
+from app.providers.ai_text_common import deterministic_remix_caption
 from app.providers.registry import ProviderRegistry
 from app.publishing.tiktok import TIKTOK_PROVIDER_PRIORITY
 from app.storage.repositories import (
@@ -393,6 +394,25 @@ class PublishingService:
         part_number = output_meta.get("part_number")
         if not isinstance(part_number, int):
             part_number = None
+        caption_seed = str(output_meta.get("caption_preview") or output_meta.get("transcript_excerpt") or "").strip()
+        analysis_mode = str(
+            output_meta.get("analysis_mode")
+            or (candidate.metadata.get("analysis_mode") if candidate else "")
+            or clip_job.metadata.get("analysis_config", {}).get("analysis_mode")
+            or "viral_intelligence"
+        ).strip()
+        text_provider = self.provider_registry.get_script_provider()
+        caption_context = {
+            "caption_override": context.get("caption_override"),
+            "analysis_mode": analysis_mode,
+            "part_number": part_number,
+            "caption_seed": caption_seed,
+            "use_case": "publish",
+        }
+        try:
+            caption = text_provider.generate_remix_caption(project, source, candidate, caption_context)
+        except Exception:
+            caption = deterministic_remix_caption(project, source, candidate, caption_context)
 
         return PublishTarget(
             project_id=project_id,
@@ -400,13 +420,7 @@ class PublishingService:
             output_kind="remix_export",
             output_title=str(output_meta.get("title") or "Clip export"),
             output_path=output_path,
-            caption=self._build_remix_publish_caption(
-                project=project,
-                source=source,
-                candidate=candidate,
-                part_number=part_number,
-                caption_override=context.get("caption_override"),
-            ),
+            caption=caption,
             hashtags=["#shortform", "#clipstudio", "#verticalvideo"],
             clip_job_id=clip_job.clip_job_id,
             source_id=source_id,
@@ -427,20 +441,34 @@ class PublishingService:
                 candidate_id = str(item.get("candidate_id") or "")
                 if output_id == item_id or clip_output_token == candidate_id or clip_output_token == str(index - 1):
                     normalized = dict(item)
-                    normalized.setdefault("part_number", index)
+                    analysis_mode = str(
+                        normalized.get("analysis_mode")
+                        or clip_job.metadata.get("analysis_config", {}).get("analysis_mode")
+                        or ""
+                    ).strip()
+                    if analysis_mode == "consecutive_parts":
+                        normalized.setdefault("part_number", index)
+                    else:
+                        normalized.pop("part_number", None)
                     return normalized
 
         if clip_output_token.isdigit():
             index = int(clip_output_token)
             if 0 <= index < len(clip_job.output_video_paths):
                 candidate = self._candidate_for_index(clip_job, index)
+                analysis_mode = str(
+                    (candidate.metadata.get("analysis_mode") if candidate else "")
+                    or clip_job.metadata.get("analysis_config", {}).get("analysis_mode")
+                    or ""
+                ).strip()
                 return {
                     "output_id": output_id,
                     "candidate_id": candidate.candidate_id if candidate else None,
                     "title": candidate.title if candidate else f"Clip export {index + 1}",
                     "path": clip_job.output_video_paths[index],
                     "source_id": clip_job.source_id,
-                    "part_number": index + 1,
+                    "part_number": index + 1 if analysis_mode == "consecutive_parts" else None,
+                    "analysis_mode": analysis_mode,
                 }
         return None
 
@@ -461,32 +489,3 @@ class PublishingService:
         if 0 <= index < len(approved_candidates):
             return approved_candidates[index]
         return None
-
-    def _build_remix_publish_caption(
-        self,
-        *,
-        project: ContentProject | None,
-        source: ProjectSource | None,
-        candidate: ClipCandidate | None,
-        part_number: int | None,
-        caption_override: object,
-    ) -> str:
-        if isinstance(caption_override, str) and caption_override.strip():
-            return caption_override.strip()
-
-        opener = ""
-        if candidate and candidate.transcript_excerpt:
-            opener = candidate.transcript_excerpt.strip()
-        elif candidate:
-            opener = candidate.title.strip()
-        elif source and source.title:
-            opener = source.title.strip()
-        elif project:
-            opener = project.name.strip()
-        opener = " ".join(opener.split())
-        source_title = " ".join((source.title or "").split()) if source else ""
-        if part_number and part_number > 0:
-            opener = f"Part {part_number}: {opener}"
-        if source_title and source_title.lower() not in opener.lower():
-            opener = f"{opener} | {source_title}"
-        return opener[:2200].strip()

@@ -3,11 +3,13 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 
 from fastapi import APIRouter, HTTPException
 
 from app.api import deps
 from app.api.schemas import StartTikTokUploaderLoginRequest, UpdateGeminiConnectionRequest, UpdateOpenAIConnectionRequest
+from app.config.settings import codex_chatgpt_status
 from app.providers.gemini_text import (
     GeminiTextProvider,
     disconnect_gemini_local,
@@ -21,6 +23,8 @@ router = APIRouter(tags=["settings"])
 
 def _openai_connection_status() -> dict[str, object]:
     settings = deps.settings()
+    codex_status = codex_chatgpt_status()
+    codex_binary_available = bool(Path(settings.codex_binary).exists() or shutil.which(settings.codex_binary))
 
     if os.getenv("OPENAI_API_KEY"):
         source = "environment"
@@ -53,6 +57,10 @@ def _openai_connection_status() -> dict[str, object]:
         "model": settings.openai_script_model,
         "can_disconnect_locally": source == "workspace_secret",
         "local_secret_path": str(settings.openai_local_secret_path),
+        "codex_chatgpt_logged_in": bool(codex_status["chatgpt_logged_in"]),
+        "codex_chatgpt_generated_api_key": bool(codex_status["generated_api_key"]),
+        "codex_chatgpt_provider_available": bool(codex_status["chatgpt_logged_in"]) and codex_binary_available,
+        "codex_auth_mode": codex_status["auth_mode"],
     }
 
 

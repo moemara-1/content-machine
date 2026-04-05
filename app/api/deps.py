@@ -13,6 +13,7 @@ from app.experiments.service import ExperimentService
 from app.projects.service import ProjectService
 from app.providers.registry import ProviderRegistry
 from app.publishing.service import PublishingService
+from app.research.service import TrendResearchService
 from app.rendering.assembler import VideoAssembler
 from app.remix.service import ClipRemixService
 from app.scoring.service import ScoreService
@@ -213,6 +214,7 @@ def briefing_service() -> BriefingService:
         project_service(),
         story_engine_service(),
         idea_repository(),
+        trend_research_service(),
     )
 
 
@@ -241,6 +243,11 @@ def story_engine_service() -> StoryEngineService:
         originality_guard(),
         provider_registry().get_script_provider(),
     )
+
+
+@lru_cache
+def trend_research_service() -> TrendResearchService:
+    return TrendResearchService(settings())
 
 
 @lru_cache

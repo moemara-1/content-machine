@@ -297,6 +297,8 @@ class ProjectService:
             RecipeFamily.SERIES_3D: ContentMode.FICTIONAL_SERIES,
             RecipeFamily.CLIP_REMIX: ContentMode.CLIP_REMIX_REACTION,
             RecipeFamily.MEME_VIDEO: ContentMode.MEME_SKETCH,
+            RecipeFamily.CUSTOM_MODE: ContentMode.CUSTOM_SHORTS,
+            RecipeFamily.AUTO_AI_MODE: ContentMode.AUTO_AI_SHORTS,
         }
         return mapping[recipe_family]
 
