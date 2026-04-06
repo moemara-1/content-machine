@@ -113,20 +113,20 @@ class BriefingService:
             ]
         if recipe_family == RecipeFamily.MEME_VIDEO:
             return [
-                "Review the initial meme concepts.",
-                "Select a concept and create an episode draft.",
+                "Generate the constant cast first so the same characters stay visible throughout the lab.",
+                "Use that locked cast to generate concept batches and create drafts.",
             ]
         if recipe_family == RecipeFamily.CUSTOM_MODE:
             return [
-                "Review the initial custom ideas.",
-                "Pick the strongest format and create a draft.",
+                "Generate the constant cast first so later drafts stay visually consistent.",
+                "Use that cast to generate custom plot ideas and create a draft.",
             ]
         if recipe_family == RecipeFamily.AUTO_AI_MODE:
             return [
-                "Review the latest trend scan and auto-generated ideas.",
-                "Create a draft, render it, then move it into the publish queue.",
+                "Generate the constant cast first so Auto AI ideas can reuse the same characters.",
+                "Then review the trend-backed ideas, create a draft, and move it toward render plus publish.",
             ]
         return [
-            "Review the initial series ideas.",
-            "Create an episode draft and inspect the prompt packet before render spend.",
+            "Generate the constant cast first so the show keeps the same named characters.",
+            "Then generate plot ideas, create an episode draft, and inspect the prompt packet before render spend.",
         ]

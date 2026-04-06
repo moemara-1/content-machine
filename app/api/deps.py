@@ -7,6 +7,7 @@ from app.assets.assembly import AssetAssemblyService
 from app.assets.hero_generation import HeroAssetPlanningService
 from app.assets.service import AssetService
 from app.briefing.service import BriefingService
+from app.characters.service import CharacterStudioService
 from app.config.settings import Settings, get_settings
 from app.continuity.service import ContinuityService
 from app.experiments.service import ExperimentService
@@ -168,6 +169,16 @@ def hero_asset_planning_service() -> HeroAssetPlanningService:
 
 
 @lru_cache
+def character_studio_service() -> CharacterStudioService:
+    return CharacterStudioService(
+        project_service(),
+        character_asset_repository(),
+        provider_registry(),
+        settings().output_dir,
+    )
+
+
+@lru_cache
 def continuity_service() -> ContinuityService:
     return ContinuityService()
 
@@ -311,6 +322,7 @@ def clear_runtime_caches() -> None:
     settings.cache_clear()
     provider_registry.cache_clear()
     hero_asset_planning_service.cache_clear()
+    character_studio_service.cache_clear()
     project_service.cache_clear()
     briefing_service.cache_clear()
     clip_remix_service.cache_clear()

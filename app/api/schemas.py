@@ -166,6 +166,11 @@ class HeroCastGenerateRequest(HeroCastPlanRequest):
     pass
 
 
+class GenerateCharacterSetRequest(ModelBase):
+    count: int = Field(default=4, ge=2, le=6)
+    style_note: str | None = None
+
+
 class CreateProjectSourceRequest(ModelBase):
     title: str
     rights_confirmed: bool = False

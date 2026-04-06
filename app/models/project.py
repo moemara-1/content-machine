@@ -15,7 +15,7 @@ from app.models.common import (
     VisualPipelineType,
     generate_id,
 )
-from app.models.show import ShowBible
+from app.models.show import Character, ShowBible
 
 
 class VisualPipelineProfile(ModelBase):
@@ -209,3 +209,22 @@ class ContentProject(TimestampedModel):
         if isinstance(self.config, FictionalSeriesConfig):
             return self.config.show_bible
         return None
+
+    @property
+    def generated_cast(self) -> list[Character]:
+        raw_cast = self.recipe_profile.model_defaults.get("generated_cast")
+        if not isinstance(raw_cast, list):
+            return []
+        cast: list[Character] = []
+        for item in raw_cast:
+            try:
+                cast.append(Character.model_validate(item))
+            except Exception:
+                continue
+        return cast
+
+    @property
+    def active_characters(self) -> list[Character]:
+        if self.show_bible and self.show_bible.cast:
+            return self.show_bible.cast
+        return self.generated_cast

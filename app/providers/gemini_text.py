@@ -17,11 +17,13 @@ from app.models.episode import Episode, EpisodeIdea
 from app.models.project import ContentProject
 from app.models.show import Character
 from app.providers.ai_text_common import (
+    build_character_blueprint_prompt,
     build_clip_candidate_selection_prompt,
     build_episode_packet_prompt,
     build_idea_text_prompt,
     build_publish_caption_prompt,
     build_remix_caption_prompt,
+    normalize_character_blueprints,
     normalize_clip_candidate_selection,
     normalize_episode_packet,
     normalize_idea_payload,
@@ -72,6 +74,20 @@ class GeminiTextProvider(ScriptGenerationProvider):
             model_name=self.profile.idea_model or self.profile.model,
         )
         return normalize_idea_payload(parsed, fallback=idea)
+
+    def generate_character_blueprints(
+        self,
+        project: ContentProject,
+        *,
+        count: int,
+        context: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        parsed = self._generate_json(
+            system_instruction=self._character_instructions(),
+            prompt=build_character_blueprint_prompt(project, count=count, context=context),
+            model_name=self.profile.idea_model or self.profile.model,
+        )
+        return normalize_character_blueprints(parsed, fallback_count=count)
 
     def generate_script(self, project: ContentProject, idea: EpisodeIdea, context: dict[str, Any]) -> dict[str, Any]:
         character_payload = [
@@ -216,6 +232,13 @@ class GeminiTextProvider(ScriptGenerationProvider):
             "You rewrite seed episode ideas for a short-form content engine. "
             "Return JSON only. "
             "Make the title, premise, and hook feel specific, emotionally readable, and native to short-form video."
+        )
+
+    def _character_instructions(self) -> str:
+        return (
+            "You design a stable recurring cast for short-form video projects. "
+            "Return JSON only. "
+            "Create original reusable character blueprints that match the project brief, are easy to recognize on mobile, and feel distinct from each other."
         )
 
     def _script_instructions(self) -> str:

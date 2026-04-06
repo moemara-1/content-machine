@@ -6,6 +6,7 @@ from app.api import deps
 from app.api.schemas import (
     AnalyzeClipJobRequest,
     CreateEpisodeRequest,
+    GenerateCharacterSetRequest,
     CreateProjectFromBriefRequest,
     CreateProjectRequest,
     CreateProjectSourceRequest,
@@ -20,7 +21,7 @@ from app.api.schemas import (
     UpdateProjectSourceRequest,
 )
 from app.models.assets import HeroCharacterAssetBlueprint
-from app.models.common import RecipeFamily, VisualMode, VisualStyle
+from app.models.common import ProjectFeature, RecipeFamily, VisualMode, VisualStyle
 from app.models.episode import EpisodeIdea, EpisodeVariant
 from app.models.experiments import ExperimentConfig
 from app.models.project import ContentProject, VisualIdentityPack
@@ -309,6 +310,21 @@ def generate_hero_cast(project_id: str, payload: HeroCastGenerateRequest):
 def bootstrap_hero_character_asset(project_id: str, payload: HeroCharacterAssetBlueprint, force: bool = False):
     project = _get_project_or_404(project_id)
     return deps.asset_service().bootstrap_hero_character_asset(project, payload, force=force)
+
+
+@router.post("/{project_id}/characters/generate")
+def generate_project_character_set(project_id: str, payload: GenerateCharacterSetRequest):
+    project = _get_project_or_404(project_id)
+    if project.project_feature != ProjectFeature.GENERATIVE_STUDIO:
+        raise HTTPException(status_code=400, detail="Character generation is only available in Generative Studio.")
+    try:
+        return deps.character_studio_service().generate_character_set(
+            project,
+            count=payload.count,
+            style_note=payload.style_note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/{project_id}/sources")

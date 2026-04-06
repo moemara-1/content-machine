@@ -21,9 +21,11 @@ const state = {
   selectedIdeaId: null,
   selectedEpisodeId: null,
   selectedClipJobId: null,
+  characterAssets: [],
   latestRenderJob: null,
   clipJobRenderInFlightId: null,
   clipJobAnalyzePending: null,
+  characterGenerationPending: false,
   sourceCreatePending: null,
   publishSelectedOutputIds: [],
 };
@@ -151,6 +153,12 @@ function bindElements() {
     "sourceList",
     "sourceCount",
     "sourceLibrarySection",
+    "characterStudioSection",
+    "characterAssetCount",
+    "characterGenerationNote",
+    "generateCharactersForm",
+    "generateCharactersButton",
+    "characterAssetList",
     "inputsRegenerateTitle",
     "inputsRegenerateNote",
     "inputsRegenerateButton",
@@ -246,6 +254,7 @@ function bindEvents() {
   els.directCutForm.addEventListener("submit", onCreateDirectCutSession);
   els.refineBriefForm.addEventListener("submit", onRefineBrief);
   els.uploadAssetForm.addEventListener("submit", onUploadAsset);
+  els.generateCharactersForm.addEventListener("submit", onGenerateCharacters);
   els.createSourceForm.addEventListener("submit", onCreateSource);
   els.assetList.addEventListener("click", onAssetListClick);
   els.sourceList.addEventListener("click", onSourceListClick);
@@ -371,9 +380,11 @@ function clearSelectedProjectState() {
   state.selectedIdeaId = null;
   state.selectedEpisodeId = null;
   state.selectedClipJobId = null;
+  state.characterAssets = [];
   state.latestRenderJob = null;
   state.clipJobRenderInFlightId = null;
   state.clipJobAnalyzePending = null;
+  state.characterGenerationPending = false;
   state.sourceCreatePending = null;
   state.publishSelectedOutputIds = [];
 }
@@ -462,6 +473,7 @@ async function reloadSelectedProject() {
     state.ideas = ideasPayload.ideas || [];
     state.episodes = episodesPayload.episodes || [];
     state.assets = assetsPayload.uploaded_assets || [];
+    state.characterAssets = (assetsPayload.character_assets || []).filter(isGeneratedCharacterAsset);
     state.sources = sourcesPayload.sources || [];
     state.clipJobs = clipJobsPayload.clip_jobs || [];
     state.renderJobs = renderJobsPayload.render_jobs || [];
@@ -567,6 +579,7 @@ function renderWorkspace() {
   renderProjectSummary();
   renderProjectOutputs();
   renderAssets();
+  renderCharacterAssets();
   renderSources();
   renderIdeas();
   renderEpisodes();
@@ -597,6 +610,12 @@ function resetWorkspace() {
   els.projectOutputCount.textContent = "0";
   els.projectOutputs.innerHTML = "No videos yet. Generate or remix a clip and it will appear here.";
   els.assetList.innerHTML = "No uploaded assets yet.";
+  if (els.characterAssetList) {
+    els.characterAssetList.innerHTML = "No characters generated yet.";
+  }
+  if (els.characterAssetCount) {
+    els.characterAssetCount.textContent = "0";
+  }
   els.sourceList.innerHTML = "No sources attached yet.";
   if (els.sourceFormStatus) {
     els.sourceFormStatus.textContent = "";
@@ -619,80 +638,126 @@ function applyFeatureVisibility() {
   const recipe = currentRecipeContext();
   const route = currentRouteConfig();
   const generative = feature === "generative_studio";
+  const characterGateActive = generative && shouldGatePlotOnCharacters();
   const meme = recipe === "meme_video";
   const custom = recipe === "custom_mode";
   const autoAi = recipe === "auto_ai_mode";
   const clipRemix = route.kind === "remix";
+  const generateIdeasButton = els.generateIdeasForm?.querySelector('button[type="submit"]');
+
+  els.openOverviewSection.textContent = generative ? "Brief" : "Overview";
+  els.openInputsSection.textContent = generative ? "Characters" : "Inputs";
+  els.openBuildSection.textContent = generative ? "Plot" : "Build";
+  els.openBuildSection.disabled = characterGateActive;
+  els.openBuildSection.title = characterGateActive
+    ? "Generate the character set first to unlock plot."
+    : "";
 
   els.createSourceForm.classList.toggle("hidden", generative);
   els.sourceLibrarySection.classList.toggle("hidden", generative);
 
-  els.inputsEyebrow.textContent = generative ? "REFERENCE INPUTS" : "SOURCE INPUTS";
-  els.inputsTitle.textContent = generative ? "Reference assets for generation" : "Source material for remixing";
+  els.inputsEyebrow.textContent = generative ? "CHARACTER GENERATION" : "SOURCE INPUTS";
+  els.inputsTitle.textContent = generative ? "Generate the constant cast first" : "Source material for remixing";
   els.inputsNote.textContent = generative
-    ? "Use uploads here for character boards, style references, meme templates, and any files that should steer generation."
+    ? "Start with what you want to make, then lock the named character set here. The cast stays constant later when you generate plot ideas, drafts, and renders."
     : "Bring in uploaded footage or a YouTube source, then approve the cuts you want to turn into short-form outputs.";
   if (els.inputsRegenerateTitle) {
-    els.inputsRegenerateTitle.textContent = generative ? "Regenerate from current inputs" : "Re-run clip build from current inputs";
+    els.inputsRegenerateTitle.textContent = generative
+      ? characterGateActive
+        ? "Character generation comes first"
+        : "Move from cast to plot"
+      : "Re-run clip build from current inputs";
   }
   if (els.inputsRegenerateNote) {
     els.inputsRegenerateNote.textContent = generative
-      ? "After adding, editing, or removing assets, regenerate ideas from the current input set so the next drafts reflect what is attached now."
+      ? characterGateActive
+        ? "This step stays locked until you generate the constant cast. Once the characters are visible here, plot generation unlocks."
+        : "With the cast locked, generate fresh plot ideas from the current brief, assets, and named characters."
       : "After changing sources, re-run clip analysis so the next candidates use the current source list and build settings.";
   }
   if (els.inputsRegenerateButton) {
     els.inputsRegenerateButton.textContent = generative
-      ? "Regenerate ideas from current inputs"
+      ? characterGateActive
+        ? "Generate characters first"
+        : "Generate plot ideas from this cast"
       : "Re-run clip analysis";
+    els.inputsRegenerateButton.disabled = characterGateActive;
   }
 
   if (meme) {
-    els.generativeEyebrow.textContent = "MEME CONCEPTS AND DRAFTS";
-    els.generativeTitle.textContent = "Concept batches and drafts";
-    els.generativeNote.textContent = "Use this workspace to generate concept batches, choose the best format, and create meme drafts.";
+    els.generativeEyebrow.textContent = "CAST-LED CONCEPTS AND DRAFTS";
+    els.generativeTitle.textContent = "Generate meme concepts from the locked cast";
+    els.generativeNote.textContent = characterGateActive
+      ? "Generate the constant cast first. Once the characters are locked, the app can build meme concepts and drafts around them."
+      : "Now that the cast is locked, generate concept batches, choose the best format, and create meme drafts that keep those characters consistent.";
     els.ideaSectionLabel.textContent = "Concept batches";
     els.episodeSectionLabel.textContent = "Drafts";
-    els.createEpisodeLabel.textContent = "Selected concept";
+    els.createEpisodeLabel.textContent = "Selected concept batch";
     els.createEpisodeButton.textContent = "Create draft";
-    els.renderEyebrow.textContent = "PROMPT PACKET AND MEME RENDER";
+    if (generateIdeasButton) {
+      generateIdeasButton.textContent = "Generate concept batch";
+      generateIdeasButton.disabled = characterGateActive;
+    }
+    els.renderEyebrow.textContent = "PROMPT REVIEW AND MEME RENDER";
     els.renderTitle.textContent = "Review prompts before export";
     els.renderNote.textContent =
       "Meme drafts still use prompt review before the app spends on renders, but the prompts stay tighter and format-led.";
   } else if (custom) {
-    els.generativeEyebrow.textContent = "CUSTOM IDEAS AND DRAFTS";
-    els.generativeTitle.textContent = "Brief-led ideas and custom drafts";
-    els.generativeNote.textContent = "Use this workspace to turn an open creative brief into original short-form ideas, then draft the best direction.";
-    els.ideaSectionLabel.textContent = "Custom ideas";
+    els.generativeEyebrow.textContent = "CAST-LED IDEAS AND DRAFTS";
+    els.generativeTitle.textContent = "Turn the locked cast into custom plot ideas";
+    els.generativeNote.textContent = characterGateActive
+      ? "Generate the constant cast first. The custom plot lane unlocks after the named characters are ready."
+      : "With the character set locked, turn the brief into original short-form ideas and draft the strongest direction.";
+    els.ideaSectionLabel.textContent = "Plot ideas";
     els.episodeSectionLabel.textContent = "Custom drafts";
-    els.createEpisodeLabel.textContent = "Selected idea";
+    els.createEpisodeLabel.textContent = "Selected plot idea";
     els.createEpisodeButton.textContent = "Create custom draft";
-    els.renderEyebrow.textContent = "PROMPT PACKET AND CUSTOM RENDER";
+    if (generateIdeasButton) {
+      generateIdeasButton.textContent = "Generate plot ideas";
+      generateIdeasButton.disabled = characterGateActive;
+    }
+    els.renderEyebrow.textContent = "PROMPT REVIEW AND CUSTOM RENDER";
     els.renderTitle.textContent = "Review prompts before export";
     els.renderNote.textContent = "Custom mode still uses prompt review, but the prompts adapt to your brief instead of forcing a canned format.";
   } else if (autoAi) {
-    els.generativeEyebrow.textContent = "TREND SCAN, IDEAS, AND DRAFTS";
-    els.generativeTitle.textContent = "Research trends, then turn them into drafts";
+    els.generativeEyebrow.textContent = "TREND SCAN, PLOT IDEAS, AND DRAFTS";
+    els.generativeTitle.textContent = "Research trends, then write plot ideas for the locked cast";
     els.generativeNote.textContent =
-      "Each idea refresh uses a SearXNG-backed trend scan across the web, Reddit, news, and creator surfaces before drafting new short-form ideas.";
-    els.ideaSectionLabel.textContent = "Trend-backed ideas";
+      characterGateActive
+        ? "Generate the constant cast first. Then Auto AI Mode can scan live signals and turn them into ideas built for that same recurring cast."
+        : "Each idea refresh uses a SearXNG-backed trend scan across the web, Reddit, news, and creator surfaces before drafting new short-form plot ideas for the locked cast.";
+    els.ideaSectionLabel.textContent = "Trend-backed plot ideas";
     els.episodeSectionLabel.textContent = "Auto AI drafts";
-    els.createEpisodeLabel.textContent = "Selected trend idea";
+    els.createEpisodeLabel.textContent = "Selected trend plot";
     els.createEpisodeButton.textContent = "Create auto draft";
-    els.renderEyebrow.textContent = "PROMPT PACKET AND AUTO AI RENDER";
+    if (generateIdeasButton) {
+      generateIdeasButton.textContent = "Research and generate plot ideas";
+      generateIdeasButton.disabled = characterGateActive;
+    }
+    els.renderEyebrow.textContent = "PROMPT REVIEW AND AUTO AI RENDER";
     els.renderTitle.textContent = "Review prompts before export";
     els.renderNote.textContent =
       "Auto AI mode researches live web signals through SearXNG first, then turns them into short-form drafts that still pass through prompt review before spend.";
   } else {
-    els.generativeEyebrow.textContent = "IDEAS AND EPISODES";
-    els.generativeTitle.textContent = "Episode ideas and drafts";
-    els.generativeNote.textContent = "Use this workspace to generate episode ideas, choose the best one, and create show episodes.";
-    els.ideaSectionLabel.textContent = "Ideas";
+    els.generativeEyebrow.textContent = "PLOT IDEAS AND EPISODE DRAFTS";
+    els.generativeTitle.textContent = "Generate plot ideas from the locked cast";
+    els.generativeNote.textContent = characterGateActive
+      ? "Generate the constant cast first. The plot lane unlocks once the named characters are visible in the Characters step."
+      : "With the cast locked, generate plot ideas, choose the strongest one, and turn it into an episode draft.";
+    els.ideaSectionLabel.textContent = "Plot ideas";
     els.episodeSectionLabel.textContent = "Episodes";
-    els.createEpisodeLabel.textContent = "Selected idea";
-    els.createEpisodeButton.textContent = "Create episode";
-    els.renderEyebrow.textContent = "PROMPT PACKET AND RENDER";
+    els.createEpisodeLabel.textContent = "Selected plot idea";
+    els.createEpisodeButton.textContent = "Create episode draft";
+    if (generateIdeasButton) {
+      generateIdeasButton.textContent = "Generate plot ideas";
+      generateIdeasButton.disabled = characterGateActive;
+    }
+    els.renderEyebrow.textContent = "PROMPT REVIEW AND RENDER";
     els.renderTitle.textContent = "Review prompts before spend";
     els.renderNote.textContent = "The prompt packet is the decision point before real generation spend starts.";
+  }
+  if (generative && els.createEpisodeButton) {
+    els.createEpisodeButton.disabled = characterGateActive || !state.ideas.length;
   }
   els.remixEyebrow.textContent = clipRemix ? "CLIP REMIX" : "CLIP REMIX";
   els.remixTitle.textContent = "Analyze long-form source, pick the strongest cuts, export shorts";
@@ -775,6 +840,12 @@ function syncWorkspaceSectionVisibility() {
 }
 
 function setWorkspaceSection(section) {
+  if (section === "build" && shouldGatePlotOnCharacters()) {
+    state.activeWorkspaceSection = "inputs";
+    syncWorkspaceSectionVisibility();
+    showToast("Generate the constant cast first. Plot generation unlocks after the character set is ready.", true);
+    return;
+  }
   state.activeWorkspaceSection = section;
   syncWorkspaceSectionVisibility();
 }
@@ -934,13 +1005,29 @@ function collectPublishableOutputs() {
 function defaultWorkspaceSectionForCurrentProject() {
   const feature = currentFeatureContext();
   const hasOutputs = collectProjectOutputs().length > 0;
+  const hasStoryArtifacts = Boolean(state.ideas.length || state.episodes.length || state.renderJobs.length);
   if (hasOutputs) {
     return "overview";
   }
   if (feature === "clip_remix_studio") {
     return state.sources.length ? "build" : "inputs";
   }
-  return state.episodes.length ? "build" : "overview";
+  if (!state.characterAssets.length && !hasStoryArtifacts) {
+    return "inputs";
+  }
+  return "build";
+}
+
+function hasGeneratedCharacterSet() {
+  return state.characterAssets.length > 0;
+}
+
+function shouldGatePlotOnCharacters() {
+  return currentFeatureContext() === "generative_studio"
+    && !hasGeneratedCharacterSet()
+    && !state.ideas.length
+    && !state.episodes.length
+    && !state.renderJobs.length;
 }
 
 function renderProjectOutputs() {
@@ -1038,6 +1125,77 @@ function renderAssets() {
   populateSelect(els.createSourceForm.asset_id, state.assets, "asset_id", "label", "Choose an uploaded asset");
 }
 
+function renderCharacterAssets() {
+  if (!els.characterStudioSection || !els.characterAssetList || !els.characterAssetCount) {
+    return;
+  }
+  const generative = currentFeatureContext() === "generative_studio";
+  els.characterStudioSection.classList.toggle("hidden", !generative);
+  if (!generative) {
+    return;
+  }
+
+  els.characterAssetCount.textContent = String(state.characterAssets.length);
+  if (els.generateCharactersButton) {
+    els.generateCharactersButton.textContent = state.characterAssets.length ? "Regenerate characters" : "Generate characters";
+    els.generateCharactersButton.disabled = state.characterGenerationPending;
+  }
+  const renderModel =
+    state.characterAssets[0]?.metadata?.generator_model ||
+    state.selectedProject?.provider_preferences?.image_model_name ||
+    "google/nano-banana-2";
+  if (els.characterGenerationNote) {
+    els.characterGenerationNote.textContent = state.characterAssets.length
+      ? `These characters are the constant cast for this project. They were generated before plot so later ideas and drafts can stay visually and socially consistent. Current image lane: ${renderModel}.`
+      : `Generate a constant cast from the brief before you move on to plot and drafts. Character stills use ${renderModel}.`;
+  }
+
+  if (state.characterGenerationPending) {
+    els.characterAssetList.innerHTML = `
+      <div class="data-card pending-card">
+        <div class="item-title">
+          <strong>Generating character set…</strong>
+          <span class="pill accent">working</span>
+        </div>
+        <p class="media-subtitle">Writing the cast from your brief, then rendering each character with Nano Banana.</p>
+      </div>
+    `;
+    return;
+  }
+
+  if (!state.characterAssets.length) {
+    els.characterAssetList.innerHTML = `<div class="empty-state">No characters generated yet.</div>`;
+    return;
+  }
+
+  els.characterAssetList.innerHTML = state.characterAssets
+    .map((asset) => {
+      const previewPath = asset.metadata?.generated_image_path || asset.reference_paths?.[0] || "";
+      const generatorModel = asset.metadata?.generator_model || asset.metadata?.generator || "nano banana";
+      return `
+        <article class="character-card">
+          ${
+            previewPath
+              ? `<img class="character-preview" src="${toAssetUrl(previewPath)}" alt="${escapeHtml(asset.name)}" />`
+              : `<div class="character-preview placeholder">No preview</div>`
+          }
+          <div class="character-copy">
+            <div class="item-title">
+              <strong>${escapeHtml(asset.name)}</strong>
+              <span class="pill muted">${escapeHtml(asset.archetype || "cast")}</span>
+            </div>
+            <p class="media-subtitle">${escapeHtml(asset.social_role || "")}</p>
+            <div class="tag-row">
+              <span class="pill muted">${escapeHtml(generatorModel)}</span>
+              <span class="pill muted">${escapeHtml(asset.metadata?.character_id || asset.character_asset_id)}</span>
+            </div>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+}
+
 function renderSources() {
   els.sourceCount.textContent = String(state.sources.length);
   const sourceMarkup = state.sources.length
@@ -1096,7 +1254,11 @@ function renderSources() {
 function renderIdeas() {
   els.ideaCount.textContent = String(state.ideas.length);
   if (!state.ideas.length) {
-    els.ideaList.innerHTML = `<div class="empty-state">No ideas yet.</div>`;
+    els.ideaList.innerHTML = `<div class="empty-state">${
+      shouldGatePlotOnCharacters()
+        ? "Generate the constant cast in Characters first. Plot ideas unlock right after that."
+        : "No ideas yet."
+    }</div>`;
   } else {
     els.ideaList.innerHTML = state.ideas
       .map((idea) => {
@@ -1698,7 +1860,7 @@ async function onCreateProjectFromBrief(event) {
       feature_defaults: {},
       attachment_asset_ids: [],
       overrides: {},
-      initial_idea_count: 4,
+      initial_idea_count: 0,
     };
     const endpoint =
       route.kind === "series"
@@ -1725,8 +1887,9 @@ async function onCreateProjectFromBrief(event) {
           : route.kind === "auto_ai"
             ? "Auto AI lab"
             : "show";
-    showToast(`Created ${createdLabel}: ${result.project.name}.`);
+    showToast(`Created ${createdLabel}: ${result.project.name}. Generate the constant cast next.`);
     await loadProjects();
+    setWorkspaceSection("inputs");
     syncProjectCreationVisibility();
   } catch (error) {
     showToast(error.message, true);
@@ -1877,6 +2040,47 @@ async function onUploadAsset(event) {
     await reloadSelectedProject();
   } catch (error) {
     showToast(error.message, true);
+  }
+}
+
+async function onGenerateCharacters(event) {
+  event.preventDefault();
+  if (!state.selectedProjectId) {
+    showToast("Select a generative project first.", true);
+    return;
+  }
+  const form = new FormData(event.currentTarget);
+  const submitButton = els.generateCharactersButton;
+  try {
+    state.characterGenerationPending = true;
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.textContent = "Generating characters...";
+    }
+    renderCharacterAssets();
+    await new Promise((resolve) => window.requestAnimationFrame(() => window.setTimeout(resolve, 0)));
+    const result = await api(`/api/projects/${state.selectedProjectId}/characters/generate`, {
+      method: "POST",
+      body: JSON.stringify({
+        count: Number(form.get("count") || 4),
+        style_note: String(form.get("style_note") || "").trim() || null,
+      }),
+    });
+    state.characterGenerationPending = false;
+    showToast(
+      `Generated ${result.character_assets?.length || 0} constant characters with ${result.image_model || "Nano Banana"}.`
+    );
+    await reloadSelectedProject();
+    setWorkspaceSection("inputs");
+  } catch (error) {
+    state.characterGenerationPending = false;
+    renderCharacterAssets();
+    showToast(error.message, true);
+  } finally {
+    if (submitButton) {
+      submitButton.disabled = false;
+    }
+    renderCharacterAssets();
   }
 }
 
@@ -2120,6 +2324,12 @@ async function onRegenerateFromInputs() {
     }
   }
 
+  if (shouldGatePlotOnCharacters()) {
+    setWorkspaceSection("inputs");
+    showToast("Generate the constant cast first. Plot generation unlocks after the character set is ready.", true);
+    return;
+  }
+
   const brief = String(state.recipe?.master_brief || "").trim();
   if (!brief) {
     showToast("Add a brief before regenerating from inputs.", true);
@@ -2151,6 +2361,11 @@ async function onGenerateIdeas(event) {
     showToast("Select a generative project first.", true);
     return;
   }
+  if (shouldGatePlotOnCharacters()) {
+    setWorkspaceSection("inputs");
+    showToast("Generate the constant cast first. Plot ideas unlock after the character set is ready.", true);
+    return;
+  }
   const form = new FormData(event.currentTarget);
   try {
     await api(`/api/projects/${state.selectedProjectId}/ideas/generate`, {
@@ -2175,6 +2390,11 @@ async function onCreateEpisode(event) {
   event.preventDefault();
   if (!state.selectedProjectId) {
     showToast("Select a generative project first.", true);
+    return;
+  }
+  if (shouldGatePlotOnCharacters()) {
+    setWorkspaceSection("inputs");
+    showToast("Generate the constant cast first. Draft creation unlocks after the character set is ready.", true);
     return;
   }
   const form = new FormData(event.currentTarget);
@@ -2849,7 +3069,7 @@ function syncStudioMode() {
   if (route.kind === "series") {
     els.briefEyebrow.textContent = "3D SERIES SETUP";
     els.briefTitle.textContent = "Create a new show from a master brief";
-    els.briefNote.textContent = "Define the show, cast, world, and creative constraints, then let the engine generate episode ideas.";
+    els.briefNote.textContent = "Write what you want the show to be, then the next step is character generation so the cast stays constant before plot and episode drafting.";
     els.briefNameLabel.textContent = "Show name";
     els.masterBriefLabel.textContent = "Show brief";
     els.referenceUrlsLabel.textContent = "Reference URLs";
@@ -2857,7 +3077,7 @@ function syncStudioMode() {
   } else if (route.kind === "meme") {
     els.briefEyebrow.textContent = "MEME LAB SETUP";
     els.briefTitle.textContent = "Create a new meme lab";
-    els.briefNote.textContent = "Define the meme system, reference style, and platform behavior you want this lab to produce.";
+    els.briefNote.textContent = "Write what you want the meme lab to make, then generate the constant character set before concepts and drafts.";
     els.briefNameLabel.textContent = "Meme lab name";
     els.masterBriefLabel.textContent = "Meme brief";
     els.referenceUrlsLabel.textContent = "Reference URLs";
@@ -2866,7 +3086,7 @@ function syncStudioMode() {
     els.briefEyebrow.textContent = "CUSTOM MODE SETUP";
     els.briefTitle.textContent = "Create a fully custom content project";
     els.briefNote.textContent =
-      "Describe exactly what you want to make, the format you want to explore, and the tone or references you want the engine to follow.";
+      "Describe exactly what you want to make. After this brief step, you generate the constant cast first, then move into plot and drafts.";
     els.briefNameLabel.textContent = "Project name";
     els.masterBriefLabel.textContent = "Custom brief";
     els.referenceUrlsLabel.textContent = "Reference and inspiration URLs";
@@ -2875,7 +3095,7 @@ function syncStudioMode() {
     els.briefEyebrow.textContent = "AUTO AI MODE SETUP";
     els.briefTitle.textContent = "Create an Auto AI trend lab";
     els.briefNote.textContent =
-      "Set the topic focus and guardrails, then the engine will scan public trend signals, turn them into ideas, and keep drafts ready for review plus publishing.";
+      "Set the topic focus and guardrails, then generate the constant cast first. After that, Auto AI Mode will research trends and turn them into plot ideas plus drafts.";
     els.briefNameLabel.textContent = "Auto AI lab name";
     els.masterBriefLabel.textContent = "Auto AI brief";
     els.referenceUrlsLabel.textContent = "Topics, communities, or seed URLs";
@@ -3095,6 +3315,12 @@ function escapeHtml(value) {
 
 function projectFeatureFor(project) {
   return project?.project_feature || (project?.recipe_family === "clip_remix" ? "clip_remix_studio" : "generative_studio");
+}
+
+function isGeneratedCharacterAsset(asset) {
+  const tags = Array.isArray(asset?.tags) ? asset.tags : [];
+  const generationStep = String(asset?.metadata?.generation_step || "").trim();
+  return generationStep === "character_studio" || tags.includes("generated-cast");
 }
 
 function recipeForProject(project) {

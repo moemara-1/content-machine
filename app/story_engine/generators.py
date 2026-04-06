@@ -118,7 +118,17 @@ class BaseContentGenerator:
         return [project.content_mode.value]
 
     def character_ids(self, project: ContentProject, index: int) -> list[str]:
-        return []
+        cast = project.active_characters
+        if not cast:
+            return []
+        if len(cast) <= 3:
+            return [character.character_id for character in cast]
+        trio = [
+            cast[index % len(cast)],
+            cast[(index + 1) % len(cast)],
+            cast[(index + 2) % len(cast)],
+        ]
+        return [character.character_id for character in trio]
 
     def format_wrapper_id(self, project: ContentProject, format_type: str) -> str | None:
         return None

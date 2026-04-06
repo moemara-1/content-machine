@@ -71,9 +71,8 @@ class StoryEngineService:
         variant_id: str | None = None,
     ) -> Episode:
         generator = self.generators[project.content_mode]
-        characters = []
-        if project.show_bible:
-            characters = [character for character in project.show_bible.cast if character.character_id in idea.character_ids]
+        active_characters = project.active_characters
+        characters = [character for character in active_characters if character.character_id in idea.character_ids]
         beats = self._build_beats(project, idea)
         fallback_cta = generator.build_cta(project, idea)
         fallback_hashtags = generator.build_hashtags(project, idea)

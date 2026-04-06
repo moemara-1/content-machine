@@ -13,11 +13,13 @@ from app.models.episode import EpisodeIdea
 from app.models.project import ContentProject
 from app.models.show import Character
 from app.providers.ai_text_common import (
+    build_character_blueprint_prompt,
     build_clip_candidate_selection_prompt,
     build_episode_packet_prompt,
     build_idea_text_prompt,
     build_publish_caption_prompt,
     build_remix_caption_prompt,
+    normalize_character_blueprints,
     normalize_clip_candidate_selection,
     normalize_episode_packet,
     normalize_idea_payload,
@@ -55,6 +57,20 @@ class CodexChatGPTProvider(ScriptGenerationProvider):
             schema=self._idea_response_schema(),
         )
         return normalize_idea_payload(parsed, fallback=idea)
+
+    def generate_character_blueprints(
+        self,
+        project: ContentProject,
+        *,
+        count: int,
+        context: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        parsed = self._generate_structured_payload(
+            instructions=self._build_character_instructions(),
+            prompt=build_character_blueprint_prompt(project, count=count, context=context),
+            schema=self._character_blueprint_schema(),
+        )
+        return normalize_character_blueprints(parsed, fallback_count=count)
 
     def generate_script(self, project: ContentProject, idea: EpisodeIdea, context: dict[str, Any]) -> dict[str, Any]:
         character_payload = [
@@ -250,6 +266,9 @@ class CodexChatGPTProvider(ScriptGenerationProvider):
     def _build_clip_selection_instructions(self) -> str:
         return OpenAIScriptProvider._build_clip_selection_instructions(self)  # type: ignore[misc]
 
+    def _build_character_instructions(self) -> str:
+        return OpenAIScriptProvider._build_character_instructions(self)  # type: ignore[misc]
+
     def _script_response_schema(self) -> dict[str, Any]:
         return OpenAIScriptProvider._script_response_schema(self)  # type: ignore[misc]
 
@@ -258,6 +277,9 @@ class CodexChatGPTProvider(ScriptGenerationProvider):
 
     def _publish_caption_schema(self) -> dict[str, Any]:
         return OpenAIScriptProvider._publish_caption_schema(self)  # type: ignore[misc]
+
+    def _character_blueprint_schema(self) -> dict[str, Any]:
+        return OpenAIScriptProvider._character_blueprint_schema(self)  # type: ignore[misc]
 
     def _clip_selection_schema(self) -> dict[str, Any]:
         return OpenAIScriptProvider._clip_selection_schema(self)  # type: ignore[misc]

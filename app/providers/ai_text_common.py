@@ -48,8 +48,24 @@ def build_project_payload(project: ContentProject) -> dict[str, Any]:
         "canon_style_rules": project.canon_pack.style_rules,
         "canon_negative_rules": project.canon_pack.negative_rules,
         "coverage_rules": project.canon_pack.coverage_rules,
+        "characters": [serialize_character(character) for character in project.active_characters[:6]],
         "trend_research": trend_payload,
     }
+
+
+def build_character_blueprint_prompt(
+    project: ContentProject,
+    *,
+    count: int,
+    context: dict[str, Any] | None = None,
+) -> str:
+    prompt_payload = {
+        "task": "generate_character_blueprints",
+        "project": build_project_payload(project),
+        "count": count,
+        "context": context or {},
+    }
+    return json.dumps(prompt_payload, ensure_ascii=True, indent=2)
 
 
 def build_idea_text_prompt(project: ContentProject, idea: EpisodeIdea, context: dict[str, Any] | None = None) -> str:
@@ -290,6 +306,36 @@ def normalize_clip_candidate_selection(
         "selections": selections,
         "analysis_notes": analysis_notes,
     }
+
+
+def normalize_character_blueprints(parsed: dict[str, Any], *, fallback_count: int) -> list[dict[str, Any]]:
+    blueprints: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    for item in parsed.get("characters", []):
+        if not isinstance(item, dict):
+            continue
+        name = _clean_text(item.get("name"))
+        if not name or name.lower() in seen_names:
+            continue
+        seen_names.add(name.lower())
+        blueprints.append(
+            {
+                "name": name,
+                "inspiration_source": _clean_text(item.get("inspiration_source")) or "brief-led original character",
+                "social_role": _clean_text(item.get("social_role")) or "lead cast member",
+                "archetype": _clean_text(item.get("archetype")) or "social wildcard",
+                "flaws": _clean_string_list(item.get("flaws"))[:3],
+                "strengths": _clean_string_list(item.get("strengths"))[:3],
+                "insecurities": _clean_string_list(item.get("insecurities"))[:3],
+                "speech_style": _clean_text(item.get("speech_style")) or "clear, reactive, social-first delivery",
+                "voice_style": _clean_text(item.get("voice_style")) or "distinct but natural short-form voice",
+                "visual_design_rules": _clean_string_list(item.get("visual_design_rules"))[:5],
+                "recurring_conflict_triggers": _clean_string_list(item.get("recurring_conflict_triggers"))[:4],
+            }
+        )
+        if len(blueprints) >= fallback_count:
+            break
+    return blueprints[:fallback_count]
 
 
 def normalize_hashtags(raw: Any, *, fallback_hashtags: list[str]) -> list[str]:

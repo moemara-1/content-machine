@@ -380,6 +380,28 @@
               <p class="panel-note" id="inputsNote">Upload the files and references this workspace item needs before you build.</p>
             </div>
 
+            <div id="characterStudioSection" class="subpanel hidden">
+              <div class="block-head">
+                <span>Character generation</span>
+                <span id="characterAssetCount" class="pill muted">0</span>
+              </div>
+              <p id="characterGenerationNote" class="muted">
+                Generate a constant cast from the brief before you move on to plot and drafts.
+              </p>
+              <form id="generateCharactersForm" class="inline-form">
+                <label>
+                  Character count
+                  <input name="count" type="number" min="2" max="6" value="4" />
+                </label>
+                <label>
+                  Style note
+                  <input name="style_note" type="text" placeholder="Stylized 3D office comedy, toy-like finish, expressive faces" />
+                </label>
+                <button id="generateCharactersButton" class="secondary-button" type="submit">Generate characters</button>
+              </form>
+              <div id="characterAssetList" class="stack-list empty-state">No characters generated yet.</div>
+            </div>
+
             <form id="uploadAssetForm" class="stacked-form">
               <label>
                 Label

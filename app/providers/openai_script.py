@@ -11,11 +11,13 @@ from app.models.episode import Episode
 from app.models.project import ContentProject
 from app.models.show import Character
 from app.providers.ai_text_common import (
+    build_character_blueprint_prompt,
     build_clip_candidate_selection_prompt,
     build_episode_packet_prompt,
     build_idea_text_prompt,
     build_publish_caption_prompt,
     build_remix_caption_prompt,
+    normalize_character_blueprints,
     normalize_clip_candidate_selection,
     normalize_episode_packet,
     normalize_idea_payload,
@@ -59,6 +61,21 @@ class OpenAIScriptProvider(ScriptGenerationProvider):
             schema=self._idea_response_schema(),
         )
         return normalize_idea_payload(parsed, fallback=idea)
+
+    def generate_character_blueprints(
+        self,
+        project: ContentProject,
+        *,
+        count: int,
+        context: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        parsed = self._generate_structured_payload(
+            instructions=self._build_character_instructions(),
+            prompt=build_character_blueprint_prompt(project, count=count, context=context),
+            schema_name="character_blueprint_packet",
+            schema=self._character_blueprint_schema(),
+        )
+        return normalize_character_blueprints(parsed, fallback_count=count)
 
     def generate_script(self, project: ContentProject, idea: EpisodeIdea, context: dict[str, Any]) -> dict[str, Any]:
         character_payload = [
@@ -208,6 +225,15 @@ class OpenAIScriptProvider(ScriptGenerationProvider):
             "Return only structured JSON that matches the schema. "
             "Make the title, premise, and hook feel native to viral short-form content without becoming generic. "
             "Keep the idea commercially readable, emotionally legible, and specific to the supplied project brief."
+        )
+
+    def _build_character_instructions(self) -> str:
+        return (
+            "You design a stable recurring cast for short-form video projects. "
+            "Return only structured JSON that matches the schema. "
+            "Create original character blueprints that fit the supplied project brief and feel reusable across many episodes. "
+            "Each character needs a strong name, social role, archetype, visual design cues, speaking style, and conflict triggers. "
+            "Keep the cast commercially readable, distinct from each other, and easy to recognize in repeated short-form content."
         )
 
     def _build_publish_instructions(self) -> str:
@@ -366,4 +392,46 @@ class OpenAIScriptProvider(ScriptGenerationProvider):
                 },
             },
             "required": ["analysis_notes", "selections"],
+        }
+
+    def _character_blueprint_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "characters": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "name": {"type": "string"},
+                            "inspiration_source": {"type": "string"},
+                            "social_role": {"type": "string"},
+                            "archetype": {"type": "string"},
+                            "flaws": {"type": "array", "items": {"type": "string"}},
+                            "strengths": {"type": "array", "items": {"type": "string"}},
+                            "insecurities": {"type": "array", "items": {"type": "string"}},
+                            "speech_style": {"type": "string"},
+                            "voice_style": {"type": "string"},
+                            "visual_design_rules": {"type": "array", "items": {"type": "string"}},
+                            "recurring_conflict_triggers": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "required": [
+                            "name",
+                            "inspiration_source",
+                            "social_role",
+                            "archetype",
+                            "flaws",
+                            "strengths",
+                            "insecurities",
+                            "speech_style",
+                            "voice_style",
+                            "visual_design_rules",
+                            "recurring_conflict_triggers",
+                        ],
+                    },
+                }
+            },
+            "required": ["characters"],
         }

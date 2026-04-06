@@ -13,6 +13,15 @@ from app.models.show import Character
 class ScriptGenerationProvider(ABC):
     name: str
 
+    def generate_character_blueprints(
+        self,
+        project: ContentProject,
+        *,
+        count: int,
+        context: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        return []
+
     def generate_idea_text(
         self,
         project: ContentProject,

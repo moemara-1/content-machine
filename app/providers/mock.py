@@ -25,6 +25,72 @@ from app.providers.base import (
 class TemplateScriptProvider(ScriptGenerationProvider):
     name = "template"
 
+    def generate_character_blueprints(
+        self,
+        project: ContentProject,
+        *,
+        count: int,
+        context: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        seed_names = [
+            "Nova Vale",
+            "Rex Morrow",
+            "Sable Quinn",
+            "Juno Hart",
+            "Kian Voss",
+            "Mira Slate",
+        ]
+        archetypes = [
+            "charismatic instigator",
+            "guarded operator",
+            "status climber",
+            "chaotic truth teller",
+            "quiet wildcard",
+            "hyper-competent overthinker",
+        ]
+        roles = [
+            "main character energy magnet",
+            "best friend who turns into a rival",
+            "social operator",
+            "outsider with a sharp read on everyone",
+            "unreliable romantic wildcard",
+            "status-sensitive planner",
+        ]
+        triggers = [
+            "being underestimated in public",
+            "someone hijacking the spotlight",
+            "mixed signals inside the group",
+            "a private insult becoming public",
+            "performative loyalty",
+            "one tiny lie changing the room",
+        ]
+        blueprints: list[dict[str, Any]] = []
+        for index in range(max(count, 1)):
+            name = seed_names[index % len(seed_names)]
+            blueprints.append(
+                {
+                    "name": name,
+                    "inspiration_source": f"Original cast concept shaped by the brief for {project.name}.",
+                    "social_role": roles[index % len(roles)],
+                    "archetype": archetypes[index % len(archetypes)],
+                    "flaws": ["too image-aware", "overreacts when status shifts"],
+                    "strengths": ["instantly readable on screen", "pushes scenes into conflict quickly"],
+                    "insecurities": ["afraid of looking unserious", "hates losing control of the room"],
+                    "speech_style": "fast, conversational, emotionally legible on short-form video",
+                    "voice_style": "clear distinct social-first cadence",
+                    "visual_design_rules": [
+                        "strong silhouette readable on mobile",
+                        "distinct face shape and hair language",
+                        "clean color blocking that stays recognizable across episodes",
+                    ],
+                    "recurring_conflict_triggers": [
+                        triggers[index % len(triggers)],
+                        "public embarrassment",
+                    ],
+                }
+            )
+        return blueprints[:count]
+
     def generate_script(self, project: ContentProject, idea: EpisodeIdea, context: dict[str, Any]) -> dict[str, Any]:
         characters = context["characters"]
         beat_count = int(context.get("beat_count") or 4)

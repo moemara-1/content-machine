@@ -83,6 +83,7 @@ def clear_dependency_caches() -> None:
     deps.asset_bundle_repository.cache_clear()
     deps.asset_service.cache_clear()
     deps.asset_assembly_service.cache_clear()
+    deps.character_studio_service.cache_clear()
     deps.continuity_service.cache_clear()
     deps.originality_guard.cache_clear()
     deps.score_service.cache_clear()
@@ -538,6 +539,67 @@ def test_project_routes_and_show_compatibility(client: TestClient):
     experiments_summary = client.get(f"/api/experiments/summary?project_id={project['project_id']}")
     assert experiments_summary.status_code == 200
     assert experiments_summary.json()["active_experiments"] >= 1
+
+
+def test_character_generation_becomes_the_next_step_for_new_generative_projects(client: TestClient):
+    create_response = client.post(
+        "/api/shows/from-brief",
+        json={
+            "name": "Office Gravity",
+            "master_brief": "Make a recurring glossy office comedy with status clashes, humiliations, and recurring lead characters.",
+            "initial_idea_count": 0,
+        },
+    )
+    assert create_response.status_code == 200
+    create_payload = create_response.json()
+    project_id = create_payload["project"]["project_id"]
+
+    assert create_payload["ideas"] == []
+
+    assets_before = client.get(f"/api/projects/{project_id}/assets")
+    assert assets_before.status_code == 200
+    generated_before = [
+        asset for asset in assets_before.json()["character_assets"]
+        if asset.get("metadata", {}).get("generation_step") == "character_studio"
+    ]
+    assert generated_before == []
+
+    generate_characters = client.post(
+        f"/api/projects/{project_id}/characters/generate",
+        json={
+            "count": 3,
+            "style_note": "Stylized 3D office comedy, toy-like materials, expressive faces, stable outfits.",
+        },
+    )
+    assert generate_characters.status_code == 200
+    character_payload = generate_characters.json()
+    assert len(character_payload["character_assets"]) == 3
+    assert character_payload["image_provider"] == "replicate_image"
+
+    assets_after = client.get(f"/api/projects/{project_id}/assets")
+    assert assets_after.status_code == 200
+    saved_character_assets = [
+        asset for asset in assets_after.json()["character_assets"]
+        if asset.get("metadata", {}).get("generation_step") == "character_studio"
+    ]
+    assert len(saved_character_assets) == 3
+    assert all(asset["name"] for asset in saved_character_assets)
+
+    project_lookup = client.get(f"/api/projects/{project_id}")
+    assert project_lookup.status_code == 200
+    project_payload = project_lookup.json()
+    cast = project_payload["config"]["show_bible"]["cast"]
+    assert len(cast) == 3
+
+    ideas_response = client.post(
+        f"/api/projects/{project_id}/ideas/generate",
+        json={"count": 2},
+    )
+    assert ideas_response.status_code == 200
+    ideas = ideas_response.json()["ideas"]
+    assert len(ideas) == 2
+    cast_ids = {character["character_id"] for character in cast}
+    assert all(set(idea["character_ids"]).issubset(cast_ids) for idea in ideas)
 
 
 def test_openai_connection_routes_use_local_workspace_secret(client: TestClient, tmp_path: Path):
